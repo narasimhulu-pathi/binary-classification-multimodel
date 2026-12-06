@@ -41,3 +41,15 @@ def test_predicts_unseen_categories(splits):
     X_new["workclass"] = np.nan
 
     assert len(pipeline.predict(X_new)) == 3
+
+
+def test_evaluate_handles_single_class_labels(splits):
+    X_train, X_test, y_train, y_test = splits
+    pipeline = MODEL_FACTORIES["Logistic Regression"]().fit(X_train, y_train)
+
+    negatives = y_test == 0
+    output = evaluate_model("LR", pipeline, X_test[negatives], y_test[negatives])
+
+    assert not output["has_both_classes"]
+    assert np.isnan(output["AUC"])
+    assert "<=50K" in output["classification_report"]

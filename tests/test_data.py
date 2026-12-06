@@ -73,8 +73,13 @@ def test_rejects_missing_target_label():
 
 
 def test_rejects_empty_file():
-    with pytest.raises((DataValidationError, pd.errors.EmptyDataError)):
+    with pytest.raises(DataValidationError, match="empty"):
         load_data(io.StringIO(""))
+
+
+def test_rejects_unreadable_file():
+    with pytest.raises(DataValidationError, match="could not be read"):
+        load_data(io.BytesIO(b"\xff\xfe\x00\x81binary\x00data"))
 
 
 def test_preprocessor_is_fresh_each_call():

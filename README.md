@@ -102,7 +102,7 @@ Then in the browser:
 
 1. Upload `artifacts/holdout_test.csv` in the sidebar – the 20% holdout the models never saw during training.
 2. Choose models with the sidebar toggles (all are selected by default).
-3. Click **Run Selected Models for Comparison** to see the metrics table, a CSV download, and a confusion matrix and ROC curve per model.
+3. Click **Run Selected Models for Comparison** to see the metrics table, a confusion matrix, ROC curve and classification report per model, and per-row predictions (actual label, predicted label and probability of >50K for each model). Metrics and predictions can both be downloaded as CSV.
 
 Other commands:
 
@@ -135,7 +135,7 @@ python -m src.training.train                   streamlit run app.py
                 └──── git commit + push ─────────►      → predict + metrics only
 ```
 
-- `get_trained_model()` in `app.py` uses `@st.cache_resource`, so each `.joblib` file is loaded once per server process and shared by all users and reruns. This is safe because the app only calls `predict` / `predict_proba`.
+- `get_trained_model()` in `app.py` uses `@st.cache_resource`, so each `.joblib` file is loaded once per server process and shared by all users and reruns. The file's modification time is part of the cache key, so retrained artifacts are picked up without restarting the app. This is safe because the app only calls `predict` / `predict_proba`.
 - The app never calls `fit`; `tests/test_app.py::test_app_evaluates_holdout_without_retraining` fails if it ever tries.
 - Each saved pipeline contains the fitted imputer, scaler and encoder, so an uploaded CSV is transformed exactly as the training data was.
 

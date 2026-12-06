@@ -6,11 +6,11 @@ import matplotlib.pyplot as plt
 
 from sklearn.metrics import ConfusionMatrixDisplay, RocCurveDisplay
 
-from config.settings import FEATURE_COLUMNS, TARGET_COLUMN
+from config.settings import ARTIFACTS_DIR, FEATURE_COLUMNS, TARGET_COLUMN
 from src.data.loader import load_data
 from src.data.validation import DataValidationError
-from src.evaluation.metrics import evaluate_model
-from src.models import MODEL_FACTORIES, load_metadata, load_model
+from src.evaluation.metrics import CLASS_NAMES, evaluate_model
+from src.models import MODEL_FACTORIES, load_metadata, load_model, model_filename
 
 # Page config
 st.set_page_config(
@@ -28,8 +28,14 @@ MODEL_NAMES = list(MODEL_FACTORIES.keys())
 
 
 @st.cache_resource
-def get_trained_model(name):
+def get_trained_model(name, modified_time):
+    # modified_time is part of the cache key so retrained artifacts are reloaded
     return load_model(name)
+
+
+def trained_model(name):
+    path = ARTIFACTS_DIR / model_filename(name)
+    return get_trained_model(name, path.stat().st_mtime if path.exists() else None)
 
 
 metadata = load_metadata()
@@ -120,7 +126,7 @@ elif st.button("Run Selected Models for Comparison"):
 
         for name in selected_models:
             output = evaluate_model(
-                name, get_trained_model(name), X_test, y_test
+                name, trained_model(name), X_test, y_test
             )
 
             model_outputs[name] = output
@@ -143,6 +149,12 @@ elif st.button("Run Selected Models for Comparison"):
 
     st.success("Model comparison completed")
 
+    if y_test.nunique() < 2:
+        st.warning(
+            "The uploaded file contains only one income class, "
+            "so AUC and ROC curves cannot be computed."
+        )
+
     # Comparison table
     st.markdown("Models Comparison Table")
 
@@ -154,7 +166,8 @@ elif st.button("Run Selected Models for Comparison"):
 
     st.dataframe(
         df_display.style.format(
-            {c: "{:.4f}" for c in numeric_cols if c != "S.No"}
+            {c: "{:.4f}" for c in numeric_cols if c != "S.No"},
+            na_rep="n/a"
         ),
         width="stretch",
         hide_index=True
@@ -170,7 +183,29 @@ elif st.button("Run Selected Models for Comparison"):
         "Download metrics as CSV",
         data=csv,
         file_name=file_name,
-        mime="text/csv"
+        mime="text/csv",
+        on_click="ignore"
+    )
+
+    # Per-row predictions
+    label_names = dict(enumerate(CLASS_NAMES))
+    predictions = test_df[FEATURE_COLUMNS].copy()
+    predictions["actual_income"] = y_test.map(label_names)
+    for name, output in model_outputs.items():
+        predictions[f"{name} – predicted"] = pd.Series(
+            output["y_pred"], index=predictions.index
+        ).map(label_names)
+        predictions[f"{name} – P(>50K)"] = output["y_proba"]
+
+    with st.expander("Predictions", expanded=False):
+        st.dataframe(predictions, width="stretch", hide_index=True)
+
+    st.download_button(
+        "Download predictions as CSV",
+        data=predictions.to_csv(index=False).encode("utf-8"),
+        file_name=f"predictions_{timestamp}.csv",
+        mime="text/csv",
+        on_click="ignore"
     )
 
     # Diagnostics
@@ -184,21 +219,28 @@ elif st.button("Run Selected Models for Comparison"):
                 st.subheader("Confusion Matrix")
                 fig, ax = plt.subplots()
                 ConfusionMatrixDisplay(
-                    output["confusion_matrix"]
-                ).plot(ax=ax)
+                    output["confusion_matrix"],
+                    display_labels=CLASS_NAMES
+                ).plot(ax=ax, colorbar=False)
                 st.pyplot(fig)
                 plt.close(fig)
 
             with col2:
                 st.subheader("ROC Curve")
-                fig, ax = plt.subplots()
-                RocCurveDisplay.from_predictions(
-                    output["y_test"],
-                    output["y_proba"],
-                    ax=ax
-                )
-                st.pyplot(fig)
-                plt.close(fig)
+                if output["has_both_classes"]:
+                    fig, ax = plt.subplots()
+                    RocCurveDisplay.from_predictions(
+                        output["y_test"],
+                        output["y_proba"],
+                        ax=ax
+                    )
+                    st.pyplot(fig)
+                    plt.close(fig)
+                else:
+                    st.caption("Not available: the uploaded labels contain only one class")
+
+            st.subheader("Classification Report")
+            st.code(output["classification_report"])
 
 else:
     st.info("👈 Select models in the sidebar and click **Run Selected Models for Comparison**")

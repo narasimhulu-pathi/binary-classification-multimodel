@@ -7,7 +7,8 @@ from config.settings import (
     NUMERIC_COLUMNS, RANDOM_STATE, TARGET_COLUMN, TARGET_LABELS, TEST_SIZE
 )
 from src.data.validation import (
-    has_header, validate_column_count, validate_numeric, validate_target
+    DataValidationError, has_header, validate_column_count, validate_numeric,
+    validate_target
 )
 
 
@@ -22,7 +23,12 @@ def load_data(source=None):
     if source is None:
         source = DEFAULT_DATA_PATH
 
-    df = pd.read_csv(source, header=None, dtype=str, skipinitialspace=True)
+    try:
+        df = pd.read_csv(source, header=None, dtype=str, skipinitialspace=True)
+    except pd.errors.EmptyDataError:
+        raise DataValidationError("The CSV file is empty.")
+    except (pd.errors.ParserError, UnicodeDecodeError) as e:
+        raise DataValidationError(f"The file could not be read as CSV: {e}")
 
     if not df.empty and has_header(df.iloc[0]):
         df = df.iloc[1:].reset_index(drop=True)
