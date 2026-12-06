@@ -84,17 +84,76 @@ binary-classification-multimodel/
 - Values are whitespace-stripped and `?` markers are converted to missing values. Missing values are **imputed inside each pipeline** (median for numeric, most frequent for categorical) rather than dropping rows, so the same treatment is applied at training and inference.
 - Every model factory in `src/models/` builds its own fresh preprocessor (`src/preprocessing/pipeline.py`); no transformer is shared between pipelines.
 
-### Usage
+### Running Locally
+
+Run every command from the repository root – the code imports `config` and `src` as top-level packages.
 
 ```bash
+# One-time setup
+python3.12 -m venv venv
+source venv/bin/activate
 pip install -r requirements-dev.txt
 
-python -m src.training.train   # train all models and regenerate artifacts/
-pytest -q                      # run the test suite
-streamlit run app.py           # upload artifacts/holdout_test.csv to reproduce the results below
+# Start the app (opens http://localhost:8501)
+streamlit run app.py
 ```
 
-The trained artifacts are committed so the app can run on Streamlit Community Cloud without training.
+Then in the browser:
+
+1. Upload `artifacts/holdout_test.csv` in the sidebar – the 20% holdout the models never saw during training.
+2. Choose models with the sidebar toggles (all are selected by default).
+3. Click **Run Selected Models for Comparison** to see the metrics table, a CSV download, and a confusion matrix and ROC curve per model.
+
+Other commands:
+
+```bash
+python -m src.training.train   # retrain all models and regenerate artifacts/
+pytest -q                      # run the test suite
+```
+
+Retraining is only needed after changing the data or the models; the trained artifacts are already in `artifacts/`.
+
+**PyCharm:** add a run configuration with **Module name** `streamlit`, parameters `run app.py`, and the project root as the working directory.
+
+### How Pre-Training Works with Streamlit
+
+Streamlit never trains models. Training happens once, offline, and the app only loads the saved pipelines to make predictions.
+
+```
+YOUR MACHINE (offline)                         STREAMLIT (local or Cloud)
+──────────────────────                         ──────────────────────────
+python -m src.training.train                   streamlit run app.py
+  │                                              │
+  ├─ load data/adult_income.csv                  ├─ load_metadata()  → artifacts/metadata.json
+  ├─ 80/20 stratified split (seed 42)            │     (missing? → error + stop)
+  ├─ fit 6 pipelines on the 80%                  │
+  └─ write artifacts/                            ├─ user uploads a labelled CSV
+       ├─ *.joblib  (preprocessing + model)      │     → load_data() validates it
+       ├─ holdout_test.csv (the 20%)             │
+       └─ metadata.json                          └─ on "Run": get_trained_model(name)
+                │                                       → joblib.load(...)   (cached)
+                └──── git commit + push ─────────►      → predict + metrics only
+```
+
+- `get_trained_model()` in `app.py` uses `@st.cache_resource`, so each `.joblib` file is loaded once per server process and shared by all users and reruns. This is safe because the app only calls `predict` / `predict_proba`.
+- The app never calls `fit`; `tests/test_app.py::test_app_evaluates_holdout_without_retraining` fails if it ever tries.
+- Each saved pipeline contains the fitted imputer, scaler and encoder, so an uploaded CSV is transformed exactly as the training data was.
+
+### Deploying to Streamlit Community Cloud
+
+Community Cloud builds the app from the GitHub repository: it installs `requirements.txt` and runs `app.py`. It only has the trained models if `artifacts/` is committed to the repository.
+
+To deploy or update the models:
+
+1. Train locally: `python -m src.training.train`
+2. Commit the `artifacts/` folder.
+3. Push to the branch the Cloud app watches (e.g. `main`). Cloud redeploys automatically on push, and the restart clears the cache, so the new models are loaded.
+
+Things to watch:
+
+- **Library versions** – joblib files are tied to the scikit-learn and xgboost versions that created them. `requirements.txt` pins compatible ranges (`scikit-learn~=1.8.0`, `xgboost~=3.1.3`), and `metadata.json` records the scikit-learn version used for training.
+- **Python version** – the models were trained with Python 3.12; select the same version in the Cloud app's **Advanced settings**.
+- **File size** – `random_forest.joblib` is about 25 MB, well within GitHub's 100 MB file limit. If it grows, cap the tree depth or `n_estimators`, or host the artifacts elsewhere.
 
 ---
 
