@@ -6,13 +6,11 @@ import matplotlib.pyplot as plt
 
 from sklearn.metrics import ConfusionMatrixDisplay, RocCurveDisplay
 
-from utils.data_preprocess import load_data, split_data, get_preprocessor
-from model.logistic_regression import lr_model
-from model.decision_tree import dt_model
-from model.knn import knn_model
-from model.naive_bayes import nb_model
-from model.random_forest import rf_model
-from model.xgboost_ensemble import xgb_custom_model
+from config.settings import FEATURE_COLUMNS, TARGET_COLUMN
+from src.data.loader import load_data
+from src.data.validation import DataValidationError
+from src.evaluation.metrics import evaluate_model
+from src.models import MODEL_FACTORIES, load_metadata, load_model
 
 # Page config
 st.set_page_config(
@@ -21,27 +19,28 @@ st.set_page_config(
 )
 
 st.title("Adult Income Dataset – ML Classification Models Comparison")
-st.caption("Compare multiple classification models with metrics and diagnostics")
+st.caption("Evaluate pre-trained classification models on your own labelled test data")
 
-# Model registry
-MODEL_MAP = {
-    "Logistic Regression": lr_model,
-    "Decision Tree": dt_model,
-    "K-Nearest Neighbors": knn_model,
-    "Naive Bayes (Gaussian)": nb_model,
-    "Random Forest": rf_model,
-    "XGBoost": xgb_custom_model
-}
-
-MODEL_NAMES = list(MODEL_MAP.keys())
+MODEL_NAMES = list(MODEL_FACTORIES.keys())
 
 
-# Caching (important)
+# Caching (important): fitted pipelines are loaded once and only used for prediction
 
 
 @st.cache_resource
-def build_preprocessor(X_train):
-    return get_preprocessor(X_train)
+def get_trained_model(name):
+    return load_model(name)
+
+
+metadata = load_metadata()
+if metadata is None:
+    st.error("No trained models found. Run `python -m src.training.train` to generate the model artifacts.")
+    st.stop()
+
+st.caption(
+    f"Models trained on {metadata['train_rows']} rows at {metadata['trained_at']} "
+    f"(scikit-learn {metadata['sklearn_version']})"
+)
 
 
 # Sidebar – Fancy selector
@@ -82,43 +81,46 @@ for name in MODEL_NAMES:
     if st.session_state[name]:
         selected_models.append(name)
 
-# Safety fallback: none selected → auto-select all
+# Safety fallback: none selected → evaluate all
+# (widget state can't be modified once the toggles are rendered)
 if not selected_models:
-    for name in MODEL_NAMES:
-        st.session_state[name] = True
-    st.session_state.select_all = True
+    st.sidebar.warning("No models selected – all models will be evaluated")
     selected_models = MODEL_NAMES.copy()
 
 # File upload section
 uploaded_file = st.sidebar.file_uploader(
-    "Upload a CSV file for testing (optional)",
-    type=["csv"]
+    "Upload a labelled CSV file for testing",
+    type=["csv"],
+    help="Use artifacts/holdout_test.csv to reproduce the reported results. "
+         "A header row is optional; columns must be in this order: "
+         + ", ".join(FEATURE_COLUMNS + [TARGET_COLUMN])
 )
 
+test_df = None
 if uploaded_file:
-    st.sidebar.success("File uploaded successfully!")
-
-
-@st.cache_data
-def load_and_split_data(uploaded_file=None):
-    df = load_data(uploaded_file)
-    return split_data(df)
-
+    try:
+        test_df = load_data(uploaded_file)
+        st.sidebar.success(f"Loaded {len(test_df)} test rows")
+    except DataValidationError as e:
+        st.sidebar.error(f"Invalid CSV: {e}")
 
 # Run models
-if st.button("Run Selected Models for Comparison"):
+if test_df is None:
+    st.info("👈 Upload a labelled test CSV, select models in the sidebar, then run the comparison")
 
-    with st.spinner("Training models and computing metrics..."):
+elif st.button("Run Selected Models for Comparison"):
 
-        X_train, X_test, y_train, y_test = load_and_split_data(uploaded_file)
-        preprocessor = build_preprocessor(X_train)
+    with st.spinner("Evaluating trained models..."):
+
+        X_test = test_df[FEATURE_COLUMNS]
+        y_test = test_df[TARGET_COLUMN]
 
         results = []
         model_outputs = {}
 
         for name in selected_models:
-            output = MODEL_MAP[name](
-                X_train, X_test, y_train, y_test, preprocessor
+            output = evaluate_model(
+                name, get_trained_model(name), X_test, y_test
             )
 
             model_outputs[name] = output
@@ -185,6 +187,7 @@ if st.button("Run Selected Models for Comparison"):
                     output["confusion_matrix"]
                 ).plot(ax=ax)
                 st.pyplot(fig)
+                plt.close(fig)
 
             with col2:
                 st.subheader("ROC Curve")
@@ -195,6 +198,7 @@ if st.button("Run Selected Models for Comparison"):
                     ax=ax
                 )
                 st.pyplot(fig)
+                plt.close(fig)
 
 else:
-    st.info("👈 Select models in the sidebar and click **Run Model Comparison**")
+    st.info("👈 Select models in the sidebar and click **Run Selected Models for Comparison**")

@@ -1,0 +1,59 @@
+{
+  "trained_at": "2026-12-06T02:04:08+00:00",
+  "data_file": "adult_income.csv",
+  "train_rows": 26048,
+  "holdout_rows": 6513,
+  "test_size": 0.2,
+  "random_state": 42,
+  "sklearn_version": "1.8.0",
+  "holdout_metrics": {
+    "Logistic Regression": {
+      "Accuracy": 0.8558,
+      "AUC": 0.9078,
+      "Precision": 0.7406,
+      "F1": 0.6734,
+      "Recall": 0.6173,
+      "MCC": 0.5858
+    },
+    "Decision Tree": {
+      "Accuracy": 0.8142,
+      "AUC": 0.7537,
+      "Precision": 0.6091,
+      "F1": 0.6228,
+      "Recall": 0.6371,
+      "MCC": 0.4999
+    },
+    "K-Nearest Neighbors": {
+      "Accuracy": 0.8366,
+      "AUC": 0.8679,
+      "Precision": 0.6775,
+      "F1": 0.6439,
+      "Recall": 0.6135,
+      "MCC": 0.5394
+    },
+    "Naive Bayes (Gaussian)": {
+      "Accuracy": 0.5382,
+      "AUC": 0.7495,
+      "Precision": 0.3374,
+      "F1": 0.4983,
+      "Recall": 0.9528,
+      "MCC": 0.3294
+    },
+    "Random Forest": {
+      "Accuracy": 0.8578,
+      "AUC": 0.9081,
+      "Precision": 0.7364,
+      "F1": 0.6835,
+      "Recall": 0.6378,
+      "MCC": 0.595
+    },
+    "XGBoost": {
+      "Accuracy": 0.8767,
+      "AUC": 0.9297,
+      "Precision": 0.7831,
+      "F1": 0.7249,
+      "Recall": 0.6747,
+      "MCC": 0.649
+    }
+  }
+}
