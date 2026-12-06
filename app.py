@@ -6,13 +6,11 @@ import matplotlib.pyplot as plt
 
 from sklearn.metrics import ConfusionMatrixDisplay, RocCurveDisplay
 
-from utils.data_preprocess import load_data, split_data, get_preprocessor
-from model.logistic_regression import lr_model
-from model.decision_tree import dt_model
-from model.knn import knn_model
-from model.naive_bayes import nb_model
-from model.random_forest import rf_model
-from model.xgboost_ensemble import xgb_custom_model
+from config.settings import ARTIFACTS_DIR, FEATURE_COLUMNS, TARGET_COLUMN
+from src.data.loader import load_data
+from src.data.validation import DataValidationError
+from src.evaluation.metrics import CLASS_NAMES, evaluate_model
+from src.models import MODEL_FACTORIES, load_metadata, load_model, model_filename
 
 # Page config
 st.set_page_config(
@@ -21,27 +19,34 @@ st.set_page_config(
 )
 
 st.title("Adult Income Dataset – ML Classification Models Comparison")
-st.caption("Compare multiple classification models with metrics and diagnostics")
+st.caption("Evaluate pre-trained classification models on your own labelled test data")
 
-# Model registry
-MODEL_MAP = {
-    "Logistic Regression": lr_model,
-    "Decision Tree": dt_model,
-    "K-Nearest Neighbors": knn_model,
-    "Naive Bayes (Gaussian)": nb_model,
-    "Random Forest": rf_model,
-    "XGBoost": xgb_custom_model
-}
-
-MODEL_NAMES = list(MODEL_MAP.keys())
+MODEL_NAMES = list(MODEL_FACTORIES.keys())
 
 
-# Caching (important)
+# Caching (important): fitted pipelines are loaded once and only used for prediction
 
 
 @st.cache_resource
-def build_preprocessor(X_train):
-    return get_preprocessor(X_train)
+def get_trained_model(name, modified_time):
+    # modified_time is part of the cache key so retrained artifacts are reloaded
+    return load_model(name)
+
+
+def trained_model(name):
+    path = ARTIFACTS_DIR / model_filename(name)
+    return get_trained_model(name, path.stat().st_mtime if path.exists() else None)
+
+
+metadata = load_metadata()
+if metadata is None:
+    st.error("No trained models found. Run `python -m src.training.train` to generate the model artifacts.")
+    st.stop()
+
+st.caption(
+    f"Models trained on {metadata['train_rows']} rows at {metadata['trained_at']} "
+    f"(scikit-learn {metadata['sklearn_version']})"
+)
 
 
 # Sidebar – Fancy selector
@@ -82,43 +87,46 @@ for name in MODEL_NAMES:
     if st.session_state[name]:
         selected_models.append(name)
 
-# Safety fallback: none selected → auto-select all
+# Safety fallback: none selected → evaluate all
+# (widget state can't be modified once the toggles are rendered)
 if not selected_models:
-    for name in MODEL_NAMES:
-        st.session_state[name] = True
-    st.session_state.select_all = True
+    st.sidebar.warning("No models selected – all models will be evaluated")
     selected_models = MODEL_NAMES.copy()
 
 # File upload section
 uploaded_file = st.sidebar.file_uploader(
-    "Upload a CSV file for testing (optional)",
-    type=["csv"]
+    "Upload a labelled CSV file for testing",
+    type=["csv"],
+    help="Use artifacts/holdout_test.csv to reproduce the reported results. "
+         "A header row is optional; columns must be in this order: "
+         + ", ".join(FEATURE_COLUMNS + [TARGET_COLUMN])
 )
 
+test_df = None
 if uploaded_file:
-    st.sidebar.success("File uploaded successfully!")
-
-
-@st.cache_data
-def load_and_split_data(uploaded_file=None):
-    df = load_data(uploaded_file)
-    return split_data(df)
-
+    try:
+        test_df = load_data(uploaded_file)
+        st.sidebar.success(f"Loaded {len(test_df)} test rows")
+    except DataValidationError as e:
+        st.sidebar.error(f"Invalid CSV: {e}")
 
 # Run models
-if st.button("Run Selected Models for Comparison"):
+if test_df is None:
+    st.info("👈 Upload a labelled test CSV, select models in the sidebar, then run the comparison")
 
-    with st.spinner("Training models and computing metrics..."):
+elif st.button("Run Selected Models for Comparison"):
 
-        X_train, X_test, y_train, y_test = load_and_split_data(uploaded_file)
-        preprocessor = build_preprocessor(X_train)
+    with st.spinner("Evaluating trained models..."):
+
+        X_test = test_df[FEATURE_COLUMNS]
+        y_test = test_df[TARGET_COLUMN]
 
         results = []
         model_outputs = {}
 
         for name in selected_models:
-            output = MODEL_MAP[name](
-                X_train, X_test, y_train, y_test, preprocessor
+            output = evaluate_model(
+                name, trained_model(name), X_test, y_test
             )
 
             model_outputs[name] = output
@@ -141,6 +149,12 @@ if st.button("Run Selected Models for Comparison"):
 
     st.success("Model comparison completed")
 
+    if y_test.nunique() < 2:
+        st.warning(
+            "The uploaded file contains only one income class, "
+            "so AUC and ROC curves cannot be computed."
+        )
+
     # Comparison table
     st.markdown("Models Comparison Table")
 
@@ -152,7 +166,8 @@ if st.button("Run Selected Models for Comparison"):
 
     st.dataframe(
         df_display.style.format(
-            {c: "{:.4f}" for c in numeric_cols if c != "S.No"}
+            {c: "{:.4f}" for c in numeric_cols if c != "S.No"},
+            na_rep="n/a"
         ),
         width="stretch",
         hide_index=True
@@ -168,7 +183,29 @@ if st.button("Run Selected Models for Comparison"):
         "Download metrics as CSV",
         data=csv,
         file_name=file_name,
-        mime="text/csv"
+        mime="text/csv",
+        on_click="ignore"
+    )
+
+    # Per-row predictions
+    label_names = dict(enumerate(CLASS_NAMES))
+    predictions = test_df[FEATURE_COLUMNS].copy()
+    predictions["actual_income"] = y_test.map(label_names)
+    for name, output in model_outputs.items():
+        predictions[f"{name} – predicted"] = pd.Series(
+            output["y_pred"], index=predictions.index
+        ).map(label_names)
+        predictions[f"{name} – P(>50K)"] = output["y_proba"]
+
+    with st.expander("Predictions", expanded=False):
+        st.dataframe(predictions, width="stretch", hide_index=True)
+
+    st.download_button(
+        "Download predictions as CSV",
+        data=predictions.to_csv(index=False).encode("utf-8"),
+        file_name=f"predictions_{timestamp}.csv",
+        mime="text/csv",
+        on_click="ignore"
     )
 
     # Diagnostics
@@ -182,19 +219,28 @@ if st.button("Run Selected Models for Comparison"):
                 st.subheader("Confusion Matrix")
                 fig, ax = plt.subplots()
                 ConfusionMatrixDisplay(
-                    output["confusion_matrix"]
-                ).plot(ax=ax)
+                    output["confusion_matrix"],
+                    display_labels=CLASS_NAMES
+                ).plot(ax=ax, colorbar=False)
                 st.pyplot(fig)
+                plt.close(fig)
 
             with col2:
                 st.subheader("ROC Curve")
-                fig, ax = plt.subplots()
-                RocCurveDisplay.from_predictions(
-                    output["y_test"],
-                    output["y_proba"],
-                    ax=ax
-                )
-                st.pyplot(fig)
+                if output["has_both_classes"]:
+                    fig, ax = plt.subplots()
+                    RocCurveDisplay.from_predictions(
+                        output["y_test"],
+                        output["y_proba"],
+                        ax=ax
+                    )
+                    st.pyplot(fig)
+                    plt.close(fig)
+                else:
+                    st.caption("Not available: the uploaded labels contain only one class")
+
+            st.subheader("Classification Report")
+            st.code(output["classification_report"])
 
 else:
-    st.info("👈 Select models in the sidebar and click **Run Model Comparison**")
+    st.info("👈 Select models in the sidebar and click **Run Selected Models for Comparison**")

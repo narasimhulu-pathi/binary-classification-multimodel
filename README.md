@@ -48,9 +48,118 @@ This is a binary categorical variable used for classification.
 
 ---
 
+## Architecture: Separate Training and Inference
+
+Training and inference are two independent workflows:
+
+1. **Training (offline)** – `src/training/train.py` loads `data/adult_income.csv`, makes a reproducible 80/20 stratified split (`random_state=42`), fits every model on the 80% partition only, and saves to `artifacts/`:
+   - one fitted pipeline (preprocessing + model) per model as `*.joblib`
+   - `holdout_test.csv` – the untouched 20% partition, in the original raw CSV format
+   - `metadata.json` – training time, row counts, seed, scikit-learn version and holdout metrics
+2. **Inference (Streamlit)** – `app.py` loads the saved pipelines and **never retrains**. An uploaded CSV is used strictly as labelled test data: it is validated, scored by the selected models, and the metrics and diagnostics are displayed.
+
+### Project structure
+
+```
+binary-classification-multimodel/
+├── app.py                      # Streamlit inference app
+├── config/settings.py          # paths, column schema, split settings
+├── data/adult_income.csv       # training dataset
+├── src/
+│   ├── data/loader.py          # load, clean and split data
+│   ├── data/validation.py      # CSV schema validation
+│   ├── preprocessing/pipeline.py  # imputation, scaling, one-hot encoding
+│   ├── models/                 # one factory per model + registry and artifact save/load
+│   ├── training/train.py       # offline training entry point
+│   └── evaluation/metrics.py   # shared evaluation metrics
+├── artifacts/                  # trained pipelines, holdout CSV, metadata
+├── tests/                      # pytest suite
+├── requirements.txt
+└── requirements-dev.txt
+```
+
+### Data loading and preprocessing
+
+- `src/data/loader.load_data()` is the single data loader; schema checks live in `src/data/validation.py`. It accepts CSVs with or without a header row and validates the column count, numeric columns and target labels (`<=50K` / `>50K`, also accepting the UCI test-file variant with a trailing `.`), raising `DataValidationError` with a descriptive message.
+- Values are whitespace-stripped and `?` markers are converted to missing values. Missing values are **imputed inside each pipeline** (median for numeric, most frequent for categorical) rather than dropping rows, so the same treatment is applied at training and inference.
+- Every model factory in `src/models/` builds its own fresh preprocessor (`src/preprocessing/pipeline.py`); no transformer is shared between pipelines.
+
+### Running Locally
+
+Run every command from the repository root – the code imports `config` and `src` as top-level packages.
+
+```bash
+# One-time setup
+python3.12 -m venv venv
+source venv/bin/activate
+pip install -r requirements-dev.txt
+
+# Start the app (opens http://localhost:8501)
+streamlit run app.py
+```
+
+Then in the browser:
+
+1. Upload `artifacts/holdout_test.csv` in the sidebar – the 20% holdout the models never saw during training.
+2. Choose models with the sidebar toggles (all are selected by default).
+3. Click **Run Selected Models for Comparison** to see the metrics table, a confusion matrix, ROC curve and classification report per model, and per-row predictions (actual label, predicted label and probability of >50K for each model). Metrics and predictions can both be downloaded as CSV.
+
+Other commands:
+
+```bash
+python -m src.training.train   # retrain all models and regenerate artifacts/
+pytest -q                      # run the test suite
+```
+
+Retraining is only needed after changing the data or the models; the trained artifacts are already in `artifacts/`.
+
+**PyCharm:** add a run configuration with **Module name** `streamlit`, parameters `run app.py`, and the project root as the working directory.
+
+### How Pre-Training Works with Streamlit
+
+Streamlit never trains models. Training happens once, offline, and the app only loads the saved pipelines to make predictions.
+
+```
+YOUR MACHINE (offline)                         STREAMLIT (local or Cloud)
+──────────────────────                         ──────────────────────────
+python -m src.training.train                   streamlit run app.py
+  │                                              │
+  ├─ load data/adult_income.csv                  ├─ load_metadata()  → artifacts/metadata.json
+  ├─ 80/20 stratified split (seed 42)            │     (missing? → error + stop)
+  ├─ fit 6 pipelines on the 80%                  │
+  └─ write artifacts/                            ├─ user uploads a labelled CSV
+       ├─ *.joblib  (preprocessing + model)      │     → load_data() validates it
+       ├─ holdout_test.csv (the 20%)             │
+       └─ metadata.json                          └─ on "Run": get_trained_model(name)
+                │                                       → joblib.load(...)   (cached)
+                └──── git commit + push ─────────►      → predict + metrics only
+```
+
+- `get_trained_model()` in `app.py` uses `@st.cache_resource`, so each `.joblib` file is loaded once per server process and shared by all users and reruns. The file's modification time is part of the cache key, so retrained artifacts are picked up without restarting the app. This is safe because the app only calls `predict` / `predict_proba`.
+- The app never calls `fit`; `tests/test_app.py::test_app_evaluates_holdout_without_retraining` fails if it ever tries.
+- Each saved pipeline contains the fitted imputer, scaler and encoder, so an uploaded CSV is transformed exactly as the training data was.
+
+### Deploying to Streamlit Community Cloud
+
+Community Cloud builds the app from the GitHub repository: it installs `requirements.txt` and runs `app.py`. It only has the trained models if `artifacts/` is committed to the repository.
+
+To deploy or update the models:
+
+1. Train locally: `python -m src.training.train`
+2. Commit the `artifacts/` folder.
+3. Push to the branch the Cloud app watches (e.g. `main`). Cloud redeploys automatically on push, and the restart clears the cache, so the new models are loaded.
+
+Things to watch:
+
+- **Library versions** – joblib files are tied to the scikit-learn and xgboost versions that created them. `requirements.txt` pins compatible ranges (`scikit-learn~=1.8.0`, `xgboost~=3.1.3`), and `metadata.json` records the scikit-learn version used for training.
+- **Python version** – the models were trained with Python 3.12; select the same version in the Cloud app's **Advanced settings**.
+- **File size** – `random_forest.joblib` is about 25 MB, well within GitHub's 100 MB file limit. If it grows, cap the tree depth or `n_estimators`, or host the artifacts elsewhere.
+
+---
+
 ## Model Comparison Results
 
-Below is the comprehensive analysis of the machine learning models tested.
+Below is the comprehensive analysis of the machine learning models tested. Metrics are computed on the 20% holdout (6,513 rows) that was never used for training.
 
 ---
 
@@ -58,12 +167,12 @@ Below is the comprehensive analysis of the machine learning models tested.
 
 | S.No | Model | Accuracy | AUC | Precision | F1 | Recall | MCC |
 |------|-------|----------|-----|-----------|----|----|-----|
-| 1 | Logistic Regression | 0.8560 | 0.9098 | 0.7397 | 0.6745 | 0.6199 | 0.5867 |
-| 2 | Decision Tree | 0.8174 | 0.7589 | 0.6151 | 0.6302 | 0.6460 | 0.5093 |
-| 3 | K-Nearest Neighbors | 0.8365 | 0.8680 | 0.6745 | 0.6461 | 0.6199 | 0.5408 |
-| 4 | Naive Bayes (Gaussian) | 0.5421 | 0.7498 | 0.3395 | 0.5008 | 0.9541 | 0.3341 |
-| 5 | Random Forest | 0.8577 | 0.9077 | 0.7383 | 0.6818 | 0.6333 | 0.5937 |
-| 6 | XGBoost | 0.8749 | 0.9302 | 0.7775 | 0.7214 | 0.6728 | 0.6440 |
+| 1 | Logistic Regression | 0.8558 | 0.9078 | 0.7406 | 0.6734 | 0.6173 | 0.5858 |
+| 2 | Decision Tree | 0.8142 | 0.7537 | 0.6091 | 0.6228 | 0.6371 | 0.4999 |
+| 3 | K-Nearest Neighbors | 0.8366 | 0.8679 | 0.6775 | 0.6439 | 0.6135 | 0.5394 |
+| 4 | Naive Bayes (Gaussian) | 0.5382 | 0.7495 | 0.3374 | 0.4983 | 0.9528 | 0.3294 |
+| 5 | Random Forest | 0.8578 | 0.9081 | 0.7364 | 0.6835 | 0.6378 | 0.5950 |
+| 6 | XGBoost | 0.8767 | 0.9297 | 0.7831 | 0.7249 | 0.6747 | 0.6490 |
 
 ---
 
@@ -71,28 +180,28 @@ Below is the comprehensive analysis of the machine learning models tested.
 
 | ML Model Name | Observation about Model Performance |
 |---------------|-------------------------------------|
-| **Logistic Regression** | Strong baseline model with 85.6% accuracy and excellent AUC (0.9098). Demonstrates good balance between precision (0.7397) and recall (0.6199), making it reliable for general classification tasks with interpretable results. Serves as a strong benchmark for comparison with more complex models. |
-| **Decision Tree** | Weakest performer among all models with 81.74% accuracy and lowest AUC (0.7589). Lower precision and F1 scores compared to other models suggest the model may be suffering from overfitting or lacks sufficient complexity to capture underlying patterns. Single decision trees typically struggle with generalization. |
-| **K-Nearest Neighbors (kNN)** | Moderate performance with 83.65% accuracy and good AUC (0.8680). Balanced metrics across precision, recall, and F1 score indicate consistent but not exceptional predictive capability. Performance may vary significantly with different values of k parameter. |
-| **Naive Bayes (Gaussian)** | Poorest accuracy at only 54.21% with very low precision (0.3395) but exceptionally high recall (0.9541). Aggressively predicts positive class, resulting in many false positives. Best suited for scenarios where minimizing false negatives is critical (e.g., disease screening), but not recommended for general balanced classification tasks. |
-| **Random Forest (Ensemble)** | Excellent ensemble method and second-best overall with 85.77% accuracy and high AUC (0.9077). Demonstrates clear improvement over individual Decision Trees with balanced precision-recall trade-off. Robust performance through ensemble averaging reduces overfitting and improves generalization. |
-| **XGBoost (Ensemble)** | ⭐ **BEST PERFORMING MODEL** ⭐ Achieves highest accuracy (87.49%), best AUC (0.9302), superior precision (0.7775), F1 score (0.7214), and MCC (0.6440). Advanced gradient boosting technique provides optimal predictive performance across all metrics. Recommended model for deployment. |
+| **Logistic Regression** | Strong baseline model with 85.58% accuracy and excellent AUC (0.9078). Demonstrates good balance between precision (0.7406) and recall (0.6173), making it reliable for general classification tasks with interpretable results. Serves as a strong benchmark for comparison with more complex models. |
+| **Decision Tree** | Weakest performer among all models with 81.42% accuracy and lowest AUC (0.7537). Lower precision and F1 scores compared to other models suggest the model may be suffering from overfitting or lacks sufficient complexity to capture underlying patterns. Single decision trees typically struggle with generalization. |
+| **K-Nearest Neighbors (kNN)** | Moderate performance with 83.66% accuracy and good AUC (0.8679). Balanced metrics across precision, recall, and F1 score indicate consistent but not exceptional predictive capability. Performance may vary significantly with different values of k parameter. |
+| **Naive Bayes (Gaussian)** | Poorest accuracy at only 53.82% with very low precision (0.3374) but exceptionally high recall (0.9528). Aggressively predicts positive class, resulting in many false positives. Best suited for scenarios where minimizing false negatives is critical (e.g., disease screening), but not recommended for general balanced classification tasks. |
+| **Random Forest (Ensemble)** | Excellent ensemble method and second-best overall with 85.78% accuracy and high AUC (0.9081). Demonstrates clear improvement over individual Decision Trees with balanced precision-recall trade-off. Robust performance through ensemble averaging reduces overfitting and improves generalization. |
+| **XGBoost (Ensemble)** | ⭐ **BEST PERFORMING MODEL** ⭐ Achieves highest accuracy (87.67%), best AUC (0.9297), superior precision (0.7831), F1 score (0.7249), and MCC (0.6490). Strongest on every metric except recall, where the heavily positive-biased Naive Bayes is higher. Leading candidate for deployment, pending cross-validation and fairness evaluation. |
 
 ---
 
 ## Key Insights
 
-1. **Winner:** XGBoost demonstrates clear superiority across all evaluation metrics
+1. **Winner:** XGBoost leads on accuracy, AUC, precision, F1 and MCC; only Naive Bayes has higher recall, at the cost of very low precision
 2. **Ensemble Advantage:** Both Random Forest and XGBoost (ensemble methods) significantly outperform individual models
 3. **Naive Bayes Bias:** Shows extreme recall at the cost of precision, indicating strong bias toward positive class predictions
 4. **Baseline Models:** Logistic Regression provides surprisingly competitive performance as a simple linear model
-5. **MCC Analysis:** XGBoost has the highest Matthews Correlation Coefficient (0.6440), indicating the best balance between true/false positives and negatives
+5. **MCC Analysis:** XGBoost has the highest Matthews Correlation Coefficient (0.6490), indicating the best balance between true/false positives and negatives
 
 ---
 
 ## Recommendation
 
-**XGBoost** is recommended as the primary model for this classification task due to its superior performance across all metrics. Random Forest serves as an excellent alternative if model interpretability or faster training time is required.
+**XGBoost** is recommended as the primary model for this classification task due to its superior performance on every metric except recall. These results come from a single holdout split; cross-validation and per-group (sex, race) error analysis are planned before treating it as production-ready. Random Forest serves as an excellent alternative if model interpretability or faster training time is required.
 
 ---
 

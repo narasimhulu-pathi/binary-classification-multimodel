@@ -1,0 +1,170 @@
+import io
+from pathlib import Path
+
+import os
+import shutil
+
+import pandas as pd
+import pytest
+import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
+from streamlit.testing.v1 import AppTest
+
+from config.settings import ARTIFACTS_DIR, HOLDOUT_FILE
+from src.models import MODEL_FACTORIES, load_metadata, model_filename
+
+APP_PATH = str(Path(__file__).parent.parent / "app.py")
+RUN_BUTTON = "Run Selected Models for Comparison"
+
+
+def run_app(monkeypatch, upload=None):
+    """Run the app with the sidebar uploader returning `upload` (AppTest has no uploader support)."""
+    monkeypatch.setattr(
+        DeltaGenerator, "file_uploader",
+        lambda self, *args, **kwargs: io.BytesIO(upload) if upload is not None else None
+    )
+    return AppTest.from_file(APP_PATH, default_timeout=60).run()
+
+
+@pytest.fixture(scope="module")
+def holdout_bytes():
+    return (ARTIFACTS_DIR / HOLDOUT_FILE).read_bytes()
+
+
+def click_run(at):
+    next(b for b in at.button if b.label == RUN_BUTTON).click().run()
+    assert not at.exception
+    return at
+
+
+def test_app_starts_in_inference_mode(monkeypatch):
+    at = run_app(monkeypatch)
+
+    assert not at.exception
+    assert not at.error
+    # Nothing is trained or evaluated until a labelled test CSV is uploaded
+    assert len(at.button) == 0
+    assert "Upload a labelled test CSV" in at.info[0].value
+
+
+def test_app_reports_missing_artifacts(monkeypatch):
+    monkeypatch.setattr("src.models.load_metadata", lambda *args, **kwargs: None)
+    at = run_app(monkeypatch)
+
+    assert not at.exception
+    assert "No trained models found" in at.error[0].value
+    assert len(at.sidebar.toggle) == 0
+
+
+def test_app_rejects_invalid_csv(monkeypatch):
+    at = run_app(monkeypatch, upload=b"1,2,3\n4,5,6\n")
+
+    assert not at.exception
+    assert "Invalid CSV" in at.sidebar.error[0].value
+    assert len(at.button) == 0
+
+
+def test_app_evaluates_holdout_without_retraining(monkeypatch, holdout_bytes):
+    def no_training(*args, **kwargs):
+        raise AssertionError("the app must not train models")
+
+    for factory in MODEL_FACTORIES:
+        monkeypatch.setitem(MODEL_FACTORIES, factory, no_training)
+
+    at = run_app(monkeypatch, upload=holdout_bytes)
+    assert "Loaded 6513 test rows" in at.sidebar.success[0].value
+
+    click_run(at)
+
+    results = at.dataframe[0].value
+    assert results["Model"].tolist() == list(MODEL_FACTORIES)
+
+    # Metrics match those recorded on the same holdout at training time
+    expected = load_metadata()["holdout_metrics"]
+    for _, row in results.iterrows():
+        assert round(row["AUC"], 4) == expected[row["Model"]]["AUC"]
+
+    # One diagnostics expander per model plus the predictions expander
+    assert len(at.expander) == len(MODEL_FACTORIES) + 1
+    reports = [c.value for c in at.code]
+    assert len(reports) == len(MODEL_FACTORIES)
+    assert all(">50K" in r for r in reports)
+
+    predictions = at.dataframe[1].value
+    assert len(predictions) == 6513
+    assert predictions["actual_income"].isin(["<=50K", ">50K"]).all()
+    assert predictions["XGBoost – predicted"].isin(["<=50K", ">50K"]).all()
+    assert predictions["XGBoost – P(>50K)"].between(0, 1).all()
+
+
+def test_app_evaluates_only_selected_models(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=holdout_bytes)
+    at.sidebar.checkbox(key="select_all").uncheck().run()
+    at.sidebar.toggle(key="XGBoost").set_value(True).run()
+
+    click_run(at)
+
+    assert at.dataframe[0].value["Model"].tolist() == ["XGBoost"]
+
+
+def test_app_falls_back_to_all_models_when_none_selected(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=holdout_bytes)
+    at.sidebar.checkbox(key="select_all").uncheck().run()
+
+    assert not at.exception
+    assert "all models will be evaluated" in at.sidebar.warning[0].value
+    click_run(at)
+
+    assert at.dataframe[0].value["Model"].tolist() == list(MODEL_FACTORIES)
+
+
+def test_app_rejects_unreadable_file(monkeypatch):
+    at = run_app(monkeypatch, upload=b"\xff\xfe\x00\x81binary\x00data")
+
+    assert not at.exception
+    assert "Invalid CSV" in at.sidebar.error[0].value
+
+
+def test_app_handles_single_class_upload(monkeypatch, holdout_bytes):
+    holdout = pd.read_csv(io.BytesIO(holdout_bytes))
+    negatives = holdout[holdout["income"] == "<=50K"].head(50)
+
+    at = run_app(monkeypatch, upload=negatives.to_csv(index=False).encode())
+    click_run(at)
+
+    assert "only one income class" in at.warning[0].value
+    assert at.dataframe[0].value["AUC"].isna().all()
+
+
+def test_retrained_artifact_is_reloaded(monkeypatch, tmp_path, holdout_bytes):
+    import src.models
+
+    artifact = tmp_path / model_filename("XGBoost")
+    shutil.copy(ARTIFACTS_DIR / artifact.name, artifact)
+    monkeypatch.setattr("config.settings.ARTIFACTS_DIR", tmp_path)
+
+    loads = []
+    real_load_model = src.models.load_model
+
+    def counting_load_model(name, artifacts_dir=tmp_path):
+        loads.append(name)
+        return real_load_model(name, artifacts_dir)
+
+    monkeypatch.setattr("src.models.load_model", counting_load_model)
+    st.cache_resource.clear()
+
+    def evaluate_xgboost():
+        at = run_app(monkeypatch, upload=holdout_bytes)
+        at.sidebar.checkbox(key="select_all").uncheck().run()
+        at.sidebar.toggle(key="XGBoost").set_value(True).run()
+        click_run(at)
+
+    evaluate_xgboost()
+    evaluate_xgboost()
+    assert loads == ["XGBoost"]  # cached between runs
+
+    # Simulate retraining by updating the artifact's modification time
+    mtime = artifact.stat().st_mtime + 10
+    os.utime(artifact, (mtime, mtime))
+    evaluate_xgboost()
+    assert loads == ["XGBoost", "XGBoost"]
