@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-06T02:04:08+00:00",
+  "trained_at": "2026-12-06T02:29:29+00:00",
   "data_file": "adult_income.csv",
   "train_rows": 26048,
   "holdout_rows": 6513,
