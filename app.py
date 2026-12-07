@@ -10,7 +10,9 @@ from config.settings import ARTIFACTS_DIR, FEATURE_COLUMNS, TARGET_COLUMN
 from src.data.loader import load_data
 from src.data.validation import DataValidationError
 from src.evaluation.metrics import CLASS_NAMES, evaluate_model
-from src.models import MODEL_FACTORIES, load_metadata, load_model, model_filename
+from src.models import (
+    MODEL_FACTORIES, check_artifact_versions, load_metadata, load_model, model_filename
+)
 
 # Page config
 st.set_page_config(
@@ -43,9 +45,25 @@ if metadata is None:
     st.error("No trained models found. Run `python -m src.training.train` to generate the model artifacts.")
     st.stop()
 
+version_errors, version_warnings = check_artifact_versions(metadata)
+if version_errors:
+    st.error(
+        "The trained models are incompatible with this environment:\n\n"
+        + "\n".join(f"- {e}" for e in version_errors)
+        + "\n\nInstall the versions pinned in `requirements.txt`, "
+          "or retrain with `python -m src.training.train` in this environment."
+    )
+    st.stop()
+
+for warning in version_warnings:
+    st.warning(f"Version differs from training environment – {warning}")
+
+trained_with = ", ".join(
+    f"{package} {version}" for package, version in metadata.get("versions", {}).items()
+)
 st.caption(
-    f"Models trained on {metadata['train_rows']} rows at {metadata['trained_at']} "
-    f"(scikit-learn {metadata['sklearn_version']})"
+    f"Models trained on {metadata['train_rows']} rows at {metadata['trained_at']}"
+    + (f" ({trained_with})" if trained_with else "")
 )
 
 

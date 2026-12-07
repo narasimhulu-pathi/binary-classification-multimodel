@@ -1,5 +1,7 @@
 import json
+import platform
 import re
+from importlib.metadata import version
 from pathlib import Path
 
 import joblib
@@ -59,3 +61,37 @@ def load_metadata(artifacts_dir=ARTIFACTS_DIR):
     if not path.exists():
         return None
     return json.loads(path.read_text())
+
+
+# Pickled pipelines contain these libraries' objects; a different minor version
+# can fail to unpickle or silently change predictions, so the app refuses to run
+STRICT_PACKAGES = ("scikit-learn", "xgboost")
+ARTIFACT_PACKAGES = STRICT_PACKAGES + ("numpy", "joblib")
+
+
+def runtime_versions():
+    """Versions of the packages a saved pipeline depends on, recorded in metadata.json."""
+    return {"python": platform.python_version()} | {p: version(p) for p in ARTIFACT_PACKAGES}
+
+
+def check_artifact_versions(metadata, runtime=None):
+    """
+    Compare the versions recorded at training time with the running environment
+    (major.minor only, matching the ~= pins in requirements.txt).
+
+    Returns (errors, warnings): mismatches in STRICT_PACKAGES are errors,
+    any other mismatch is a warning.
+    """
+    runtime = runtime or runtime_versions()
+    # Artifacts trained before versions were recorded only stored scikit-learn
+    recorded = metadata.get("versions") or {"scikit-learn": metadata.get("sklearn_version")}
+
+    errors, warnings = [], []
+    for package, trained in recorded.items():
+        current = runtime.get(package)
+        if not trained or not current or trained.split(".")[:2] == current.split(".")[:2]:
+            continue
+        message = f"{package}: trained with {trained}, running {current}"
+        (errors if package in STRICT_PACKAGES else warnings).append(message)
+
+    return errors, warnings
