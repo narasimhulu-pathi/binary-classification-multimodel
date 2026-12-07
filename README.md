@@ -55,7 +55,7 @@ Training and inference are two independent workflows:
 1. **Training (offline)** – `src/training/train.py` loads `data/adult_income.csv`, makes a reproducible 80/20 stratified split (`random_state=42`), fits every model on the 80% partition only, and saves to `artifacts/`:
    - one fitted pipeline (preprocessing + model) per model as `*.joblib`
    - `holdout_test.csv` – the untouched 20% partition, in the original raw CSV format
-   - `metadata.json` – training time, row counts, seed, scikit-learn version and holdout metrics
+   - `metadata.json` – training time, row counts, seed, Python/library versions and holdout metrics
 2. **Inference (Streamlit)** – `app.py` loads the saved pipelines and **never retrains**. An uploaded CSV is used strictly as labelled test data: it is validated, scored by the selected models, and the metrics and diagnostics are displayed.
 
 ### Project structure
@@ -80,7 +80,7 @@ binary-classification-multimodel/
 
 ### Data loading and preprocessing
 
-- `src/data/loader.load_data()` is the single data loader; schema checks live in `src/data/validation.py`. It accepts CSVs with or without a header row and validates the column count, numeric columns and target labels (`<=50K` / `>50K`, also accepting the UCI test-file variant with a trailing `.`), raising `DataValidationError` with a descriptive message.
+- `src/data/loader.load_data()` is the single data loader (built on `read_raw()`, which training also uses to export the holdout rows exactly as they appear in the source file); schema checks live in `src/data/validation.py`. It accepts CSVs with or without a header row and validates the column count, numeric columns and target labels (`<=50K` / `>50K`, also accepting the UCI test-file variant with a trailing `.`), raising `DataValidationError` with a descriptive message.
 - Values are whitespace-stripped and `?` markers are converted to missing values. Missing values are **imputed inside each pipeline** (median for numeric, most frequent for categorical) rather than dropping rows, so the same treatment is applied at training and inference.
 - Every model factory in `src/models/` builds its own fresh preprocessor (`src/preprocessing/pipeline.py`); no transformer is shared between pipelines.
 
@@ -110,6 +110,8 @@ Other commands:
 python -m src.training.train   # retrain all models and regenerate artifacts/
 pytest -q                      # run the test suite
 ```
+
+GitHub Actions (`.github/workflows/tests.yml`) runs `pytest -q` on Python 3.12 for every push and pull request.
 
 Retraining is only needed after changing the data or the models; the trained artifacts are already in `artifacts/`.
 
@@ -151,7 +153,7 @@ To deploy or update the models:
 
 Things to watch:
 
-- **Library versions** – joblib files are tied to the scikit-learn and xgboost versions that created them. `requirements.txt` pins compatible ranges (`scikit-learn~=1.8.0`, `xgboost~=3.1.3`), and `metadata.json` records the scikit-learn version used for training.
+- **Library versions** – joblib files are tied to the scikit-learn and xgboost versions that created them. `requirements.txt` pins compatible ranges (`scikit-learn~=1.8.0`, `xgboost~=3.1.3`), and `metadata.json` records the Python, scikit-learn, xgboost, numpy and joblib versions used for training. At startup the app compares them with the running environment (major.minor): a scikit-learn or xgboost mismatch stops the app with an error, other differences show a warning.
 - **Python version** – the models were trained with Python 3.12; select the same version in the Cloud app's **Advanced settings**.
 - **File size** – `random_forest.joblib` is about 25 MB, well within GitHub's 100 MB file limit. If it grows, cap the tree depth or `n_estimators`, or host the artifacts elsewhere.
 

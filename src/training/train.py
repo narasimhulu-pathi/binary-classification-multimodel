@@ -9,16 +9,14 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pandas as pd
-import sklearn
 from tabulate import tabulate
 
 from config.settings import (
     ARTIFACTS_DIR, DEFAULT_DATA_PATH, HOLDOUT_FILE, RANDOM_STATE, TEST_SIZE
 )
-from src.data.loader import load_data, split_data
+from src.data.loader import clean_data, read_raw, split_data
 from src.evaluation.metrics import evaluate_model
-from src.models import MODEL_FACTORIES, save_metadata, save_model
+from src.models import MODEL_FACTORIES, runtime_versions, save_metadata, save_model
 
 METRIC_COLUMNS = ["Accuracy", "AUC", "Precision", "F1", "Recall", "MCC"]
 
@@ -28,11 +26,11 @@ def train(data_path=DEFAULT_DATA_PATH, output_dir=ARTIFACTS_DIR, model_names=Non
     output_dir.mkdir(parents=True, exist_ok=True)
     model_names = model_names or list(MODEL_FACTORIES)
 
-    df = load_data(data_path)
-    X_train, X_test, y_train, y_test = split_data(df)
+    # Read the file once; header detection and row indices are shared with the cleaned data
+    raw = read_raw(data_path)
+    X_train, X_test, y_train, y_test = split_data(clean_data(raw))
 
     # Save the holdout in the original raw format so it can be uploaded as-is
-    raw = pd.read_csv(data_path, skipinitialspace=True)
     raw.loc[X_test.index].to_csv(output_dir / HOLDOUT_FILE, index=False)
 
     results = {}
@@ -52,7 +50,7 @@ def train(data_path=DEFAULT_DATA_PATH, output_dir=ARTIFACTS_DIR, model_names=Non
         "holdout_rows": len(X_test),
         "test_size": TEST_SIZE,
         "random_state": RANDOM_STATE,
-        "sklearn_version": sklearn.__version__,
+        "versions": runtime_versions(),
         "holdout_metrics": results
     }, output_dir)
 

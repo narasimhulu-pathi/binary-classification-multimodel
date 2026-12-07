@@ -56,6 +56,28 @@ def test_app_reports_missing_artifacts(monkeypatch):
     assert len(at.sidebar.toggle) == 0
 
 
+def test_app_stops_on_incompatible_artifacts(monkeypatch):
+    runtime = {**load_metadata()["versions"], "scikit-learn": "0.24.2"}
+    monkeypatch.setattr("src.models.runtime_versions", lambda: runtime)
+    at = run_app(monkeypatch)
+
+    assert not at.exception
+    assert "incompatible with this environment" in at.error[0].value
+    assert "scikit-learn: trained with" in at.error[0].value
+    assert len(at.sidebar.toggle) == 0
+
+
+def test_app_warns_on_minor_environment_drift(monkeypatch):
+    runtime = {**load_metadata()["versions"], "python": "3.99.0"}
+    monkeypatch.setattr("src.models.runtime_versions", lambda: runtime)
+    at = run_app(monkeypatch)
+
+    assert not at.exception
+    assert not at.error
+    assert "python: trained with" in at.warning[0].value
+    assert len(at.sidebar.toggle) == len(MODEL_FACTORIES)
+
+
 def test_app_rejects_invalid_csv(monkeypatch):
     at = run_app(monkeypatch, upload=b"1,2,3\n4,5,6\n")
 

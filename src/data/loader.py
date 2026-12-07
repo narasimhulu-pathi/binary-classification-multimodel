@@ -20,6 +20,16 @@ def load_data(source=None):
     Returns a validated, cleaned DataFrame with a 0/1 income column.
     Raises DataValidationError if the schema is wrong.
     """
+    return clean_data(read_raw(source))
+
+
+def read_raw(source=None):
+    """
+    Read the CSV as raw strings with the expected column names, dropping the
+    header row if there is one. Row i of the result is data row i of the file,
+    and load_data() keeps the same index, so rows can be mapped back to the
+    original values (e.g. to export the holdout in its raw format).
+    """
     if source is None:
         source = DEFAULT_DATA_PATH
 
@@ -36,7 +46,7 @@ def load_data(source=None):
     validate_column_count(df)
     df.columns = DEFAULT_COLUMNS
 
-    return clean_data(df)
+    return df
 
 
 def clean_data(df):
