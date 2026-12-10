@@ -14,6 +14,9 @@ P3 is split into four steps shipped one at a time: P3.1 explainability,
 P3.2 fairness, P3.3 monitoring. P3.4 (dashboard) is folded into each step:
 every step ships with its own app section rather than one dashboard at the end
 (my call, user can override).
+The tab bar introduced here is the extension point: P3.2 adds a "Fairness" tab
+and P3.3 a "Monitoring" tab, each self-contained with its own button and no
+changes to the other tabs. (Confirmed with the user.)
 
 ## Goals
 
