@@ -32,3 +32,7 @@ TARGET_LABELS = {"<=50K": 0, ">50K": 1}
 
 TEST_SIZE = 0.2
 RANDOM_STATE = 42
+
+# Explainability: rows sampled from the uploaded data and shuffles per feature
+PERMUTATION_SAMPLE_SIZE = 2000
+PERMUTATION_REPEATS = 5
