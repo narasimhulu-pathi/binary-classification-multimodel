@@ -104,6 +104,7 @@ Then in the browser:
 1. Upload `artifacts/holdout_test.csv` in the sidebar – the 20% holdout the models never saw during training.
 2. Choose models with the sidebar toggles (all are selected by default).
 3. Click **Run Selected Models for Comparison** to see the metrics table, a confusion matrix, ROC curve and classification report per model, and per-row predictions (actual label, predicted label and probability of >50K for each model). Metrics and predictions can both be downloaded as CSV.
+4. Open the **Explainability** tab and click **Explain selected models** to see, for each selected model, its permutation importance, mean |SHAP| bar chart and SHAP summary (beeswarm), followed by a cross-model comparison and how well SHAP and permutation importance agree. The first run takes about two minutes for all six models (mostly K-Nearest Neighbors); results are cached, so re-opening them is instant. Below that, **Explain a single prediction** shows a SHAP waterfall for any row of the uploaded file and model. See [Explainability report](#explainability-report) for what each measure means.
 
 Other commands:
 

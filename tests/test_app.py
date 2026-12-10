@@ -11,10 +11,14 @@ from streamlit.delta_generator import DeltaGenerator
 from streamlit.testing.v1 import AppTest
 
 from config.settings import ARTIFACTS_DIR, HOLDOUT_FILE
+from src.data.loader import load_data
 from src.models import MODEL_FACTORIES, load_metadata, model_filename
 
 APP_PATH = str(Path(__file__).parent.parent / "app.py")
 RUN_BUTTON = "Run Selected Models for Comparison"
+EXPLAIN_BUTTON = "Explain selected models"
+EXPLAIN_ROW_BUTTON = "Explain this row"
+MODEL_NAMES = list(MODEL_FACTORIES)
 
 
 def run_app(monkeypatch, upload=None):
@@ -190,3 +194,69 @@ def test_retrained_artifact_is_reloaded(monkeypatch, tmp_path, holdout_bytes):
     os.utime(artifact, (mtime, mtime))
     evaluate_xgboost()
     assert loads == ["XGBoost", "XGBoost"]
+
+
+def click(at, label):
+    next(b for b in at.button if b.label == label).click().run(timeout=180)
+    assert not at.exception
+    return at
+
+
+def select_only(at, names):
+    for name in MODEL_NAMES:
+        at.sidebar.toggle(key=name).set_value(name in names)
+    return at.run()
+
+
+def single_class_upload(holdout_bytes):
+    holdout = pd.read_csv(io.BytesIO(holdout_bytes))
+    return holdout[holdout["income"] == "<=50K"].head(50).to_csv(index=False).encode()
+
+
+def test_explainability_tab_renders(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=holdout_bytes)
+    assert [t.label for t in at.tabs] == ["Model comparison", "Explainability"]
+
+    at = click(select_only(at, ["Logistic Regression", "XGBoost"]), EXPLAIN_BUTTON)
+
+    headings = {s.value for s in at.subheader}
+    assert {"Feature importance by model", "Cross-model comparison"} <= headings
+    assert len(at.expander) == 2
+
+
+def test_explainability_runs_nothing_until_clicked(monkeypatch, holdout_bytes):
+    import src.explainability.shap_explain
+
+    def no_explaining(*args, **kwargs):
+        raise AssertionError("explanations must wait for a click")
+
+    monkeypatch.setattr(src.explainability.shap_explain, "explain", no_explaining)
+    at = run_app(monkeypatch, upload=holdout_bytes)
+
+    assert not at.exception
+    assert "Explain a single prediction" in {s.value for s in at.subheader}
+
+
+def test_explainability_on_single_class_upload(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=single_class_upload(holdout_bytes))
+    at = click(select_only(at, ["Logistic Regression"]), EXPLAIN_BUTTON)
+
+    assert any("both income classes" in m.value for m in at.info)
+    assert "Cross-model comparison" in {s.value for s in at.subheader}
+
+
+def test_row_picker_is_bounded_to_upload(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=holdout_bytes)
+
+    picker = at.number_input(key="explain_row")
+    assert picker.min == 1
+    assert picker.max == len(load_data(io.BytesIO(holdout_bytes)))
+
+
+def test_single_row_explanation(monkeypatch, holdout_bytes):
+    at = run_app(monkeypatch, upload=holdout_bytes)
+    at.selectbox(key="explain_model").set_value("XGBoost")
+    at.number_input(key="explain_row").set_value(3)
+    at = click(at.run(), EXPLAIN_ROW_BUTTON)
+
+    assert any("Row 3" in m.value and "P(>50K)" in m.value for m in at.markdown)
