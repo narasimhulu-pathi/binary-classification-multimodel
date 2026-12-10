@@ -28,7 +28,7 @@
 
 ## Review Focus
 
-1. Upload smaller than the sample/background caps (e.g. 3 rows) → all rows used, no error. Tests in Tasks 1 and 3.
+1. Upload smaller than the sample/background caps (e.g. 3 rows) → all rows used, no error. Tests in Tasks 1, 3 and 5.
 2. Unseen category (`"Astronaut"` occupation) and missing values (`NaN` numeric and categorical) → SHAP explains them; the masker/`to_frame` path keeps dtypes. Test in Task 3.
 3. Single-class labels → permutation importance raises a clear `ValueError`; the app shows a message for it but still shows SHAP. Tests in Tasks 1 and 5.
 4. Out-of-range row (CLI `--row 0` or `> N`) → clear error message, non-zero exit, no traceback. Test in Task 4.
@@ -257,14 +257,43 @@ git commit -m "Add SHAP tables, agreement and plots to the explainability report
 
 ## PR P3.1c – Streamlit integration
 
-### Task 5: Explainability tab
+Branch `feature/p3-1c-explainability-tab`, stacked on `feature/p3-1b-shap` (PR #4 open when started).
+
+### Task 5: Fixed holdout reference rows (spec revision for P3.1c)
+
+**Files:**
+- Modify: `src/explainability/shap_explain.py`, `src/explainability/report.py`, `README.md`
+- Test: `tests/test_shap_explain.py`
+
+**Interfaces:**
+- Produces: `reference_rows() -> pd.DataFrame` in `shap_explain.py` — `sample_rows(load_data(ARTIFACTS_DIR / HOLDOUT_FILE)[FEATURE_COLUMNS], EXPLAIN_BACKGROUND_SIZE)`; same rows on every call.
+- Report: background = `reference_rows()`; the P3.1b small-file note and `test_report_warns_when_few_reference_rows` are removed.
+
+- [ ] **Step 1: Write failing tests**
+
+```python
+def test_reference_rows_are_a_fixed_holdout_sample():
+    a, b = reference_rows(), reference_rows()
+    pd.testing.assert_frame_equal(a, b)
+    assert len(a) == EXPLAIN_BACKGROUND_SIZE and list(a.columns) == FEATURE_COLUMNS
+
+def test_report_explains_single_row_upload_against_holdout(data, tmp_path, capsys):
+    # 1-row CSV: SHAP table must not be all zeros
+```
+
+- [ ] **Step 2: Run to verify failure.**
+- [ ] **Step 3: Implement `reference_rows`; use it in the report; remove the small-file note and its test; README: reference rows come from the holdout.**
+- [ ] **Step 4: Run** — `venv/bin/pytest -q` → all PASS.
+- [ ] **Step 5: Commit** — "Explain against fixed reference rows from the holdout".
+
+### Task 6: Explainability tab
 
 **Files:**
 - Modify: `app.py`, `README.md` (Running Locally: steps for the new tab)
 - Test: `tests/test_app.py`
 
 **Interfaces:**
-- Consumes: `sample_rows`, `permutation_importances`, `explain`, `mean_abs_shap`, `agreement`, `importance_table`; `trained_model(name)`, `selected_models`, `test_df` already in `app.py`.
+- Consumes: `sample_rows`, `permutation_importances`, `explain`, `reference_rows` (Task 5), `mean_abs_shap`, `agreement`, `importance_table`; `trained_model(name)`, `selected_models`, `test_df` already in `app.py`.
 - UI copy tests rely on: tabs `"Model comparison"`, `"Explainability"`; button `"Explain selected models"`; subheaders `"Feature importance by model"`, `"Cross-model comparison"`, `"Explain a single prediction"`; `st.number_input("Row in uploaded file", min_value=1, max_value=len(test_df))`; model `st.selectbox("Model to explain", selected_models)`.
 
 Behaviour (from spec):

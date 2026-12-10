@@ -9,14 +9,14 @@ import shap
 from tabulate import tabulate
 
 from config.settings import (
-    ARTIFACTS_DIR, EXPLAIN_BACKGROUND_SIZE, EXPLAIN_SAMPLE_SIZE, FEATURE_COLUMNS,
+    ARTIFACTS_DIR, EXPLAIN_SAMPLE_SIZE, FEATURE_COLUMNS,
     HOLDOUT_FILE, PERMUTATION_SAMPLE_SIZE, TARGET_COLUMN
 )
 from src.data.loader import load_data
 from src.data.validation import DataValidationError
 from src.explainability.permutation import permutation_importances
 from src.explainability.sampling import sample_rows
-from src.explainability.shap_explain import agreement, explain, mean_abs_shap
+from src.explainability.shap_explain import agreement, explain, mean_abs_shap, reference_rows
 from src.models import MODEL_FACTORIES, load_model, model_filename
 
 UNITS = "probability of >50K"
@@ -94,16 +94,11 @@ def main(argv=None):
     # SHAP
     features = data[FEATURE_COLUMNS]
     explained = sample_rows(features, EXPLAIN_SAMPLE_SIZE)
-    background = sample_rows(features, EXPLAIN_BACKGROUND_SIZE)
+    background = reference_rows()
     explanations = {name: explain(pipeline, explained, background) for name, pipeline in models.items()}
     shap_importance = {name: mean_abs_shap(exp) for name, exp in explanations.items()}
 
     print(f"\nMean |SHAP| (average contribution to P(>50K)) over {len(explained)} rows")
-    if len(background) < EXPLAIN_BACKGROUND_SIZE:
-        print(
-            f"Note: this file has only {len(background)} reference rows, so SHAP values are "
-            "relative to those rows; a feature with the same value in all of them shows 0."
-        )
     print(tabulate(importance_table(shap_importance), headers="keys", floatfmt=".4f"))
 
     print("\nSHAP vs permutation agreement (Spearman rank correlation)")

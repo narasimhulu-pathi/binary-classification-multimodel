@@ -1,6 +1,7 @@
 # P3.1 – Model Explainability (design)
 
-Date: 2026-12-09 (revised same day: uniform model-agnostic method, three PRs)
+Date: 2026-12-09 (revised same day: uniform model-agnostic method, three PRs;
+revised for P3.1c: fixed holdout reference rows)
 Milestone: P3 – Monitoring, Explainability & Fairness (P3.1 of 4)
 
 ## Intent
@@ -108,10 +109,18 @@ methods.
 - `shap.PermutationExplainer` on
   `f(rows) = pipeline.predict_proba(to_frame(rows))[:, 1]`, where `to_frame`
   rebuilds a DataFrame with `FEATURE_COLUMNS` and restores numeric dtypes.
-- Masker: independent masker over a seeded background sample of
-  `EXPLAIN_BACKGROUND_SIZE` rows (start 50). If shap's masker cannot handle
-  string (object) columns, categoricals are ordinal-encoded for masking and
-  decoded inside `f`.
+- Masker: independent masker over a background ("reference") sample of
+  `EXPLAIN_BACKGROUND_SIZE` rows. If shap's masker cannot handle string
+  (object) columns, categoricals are ordinal-encoded for masking and decoded
+  inside `f`.
+- **Reference rows (decided by the user for P3.1c):** a fixed, seeded sample
+  of `EXPLAIN_BACKGROUND_SIZE` rows from the training holdout
+  (`artifacts/holdout_test.csv`), not from the uploaded file. Explanations
+  therefore don't depend on upload size (a 1-row upload is explained
+  meaningfully) and the baseline is "the average holdout row". Used by both
+  the app and the CLI report, so the same row gets the same explanation in
+  both. Replaces P3.1b's sample-from-upload background and its small-file
+  note.
 - Output units for every model: **probability of >50K**. Base value + sum of
   SHAP values ≈ the model's P(>50K) for that row.
 - Explain a seeded sample of up to `EXPLAIN_SAMPLE_SIZE` rows (start 100) for

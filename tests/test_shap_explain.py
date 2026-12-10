@@ -3,10 +3,12 @@ import pandas as pd
 import pytest
 import shap
 
-from config.settings import FEATURE_COLUMNS
+from config.settings import EXPLAIN_BACKGROUND_SIZE, FEATURE_COLUMNS
 from src.data.loader import load_data
 from src.explainability.report import main
-from src.explainability.shap_explain import agreement, explain, mean_abs_shap
+from src.explainability.shap_explain import (
+    agreement, explain, mean_abs_shap, reference_rows
+)
 from src.models import MODEL_FACTORIES, load_model
 
 MODEL_NAMES = list(MODEL_FACTORIES)
@@ -120,12 +122,24 @@ def test_shap_is_reproducible(data):
     )
 
 
-def test_report_warns_when_few_reference_rows(data, tmp_path, capsys):
-    path = tmp_path / "tiny.csv"
-    data.iloc[:3].assign(income=data["income"].iloc[:3].map({0: "<=50K", 1: ">50K"})).to_csv(path, index=False)
+def test_reference_rows_are_a_fixed_holdout_sample():
+    a, b = reference_rows(), reference_rows()
+
+    pd.testing.assert_frame_equal(a, b)
+    assert len(a) == EXPLAIN_BACKGROUND_SIZE
+    assert list(a.columns) == FEATURE_COLUMNS
+
+
+def test_report_explains_single_row_upload_against_holdout(data, tmp_path, capsys):
+    path = tmp_path / "one_row.csv"
+    data.iloc[:1].assign(income=">50K" if data["income"].iloc[0] else "<=50K").to_csv(path, index=False)
 
     assert main([str(path), "--models", "Logistic Regression"]) == 0
-    assert "only 3 reference rows" in capsys.readouterr().out
+
+    out = capsys.readouterr().out
+    shap_table = out.split("Mean |SHAP|")[1].split("SHAP vs permutation")[0]
+    assert any(float(v) > 0 for v in shap_table.split() if v.replace(".", "").isdigit())
+    assert "reference rows" not in out
 
 
 def test_report_rejects_unwritable_out(sample_csv, tmp_path, capsys):
