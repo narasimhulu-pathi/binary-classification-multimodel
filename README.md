@@ -71,6 +71,7 @@ binary-classification-multimodel/
 │   ├── preprocessing/pipeline.py  # imputation, scaling, one-hot encoding
 │   ├── models/                 # one factory per model + registry and artifact save/load
 │   ├── training/train.py       # offline training entry point
+│   ├── explainability/         # permutation importance and the explainability report
 │   └── evaluation/metrics.py   # shared evaluation metrics
 ├── artifacts/                  # trained pipelines, holdout CSV, metadata
 ├── tests/                      # pytest suite
@@ -110,6 +111,17 @@ Other commands:
 python -m src.training.train   # retrain all models and regenerate artifacts/
 pytest -q                      # run the test suite
 ```
+
+### Explainability report
+
+```bash
+python -m src.explainability.report                          # all models on artifacts/holdout_test.csv
+python -m src.explainability.report my_test.csv --models "Logistic Regression" XGBoost
+```
+
+Prints the **permutation importance** of each of the 14 original features for every selected model: the drop in ROC AUC when that feature's values are shuffled, averaged over 5 shuffles on a seeded sample of up to 2,000 rows. A larger drop means the model relies on the feature more; values near zero (or slightly negative) mean it barely uses it. The pipelines are scored on raw rows, so one-hot encoded categories are measured as a single feature. ROC AUC needs both income classes, so permutation importance is skipped if the CSV contains only one. Running all six models on the holdout takes about a minute, mostly K-Nearest Neighbors.
+
+`sex` and `race` are model inputs, so their influence appears here; fairness is evaluated separately (P3.2).
 
 GitHub Actions (`.github/workflows/tests.yml`) runs `pytest -q` on Python 3.12 for every push and pull request.
 
