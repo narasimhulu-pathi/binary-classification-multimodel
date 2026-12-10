@@ -4,8 +4,20 @@ import shap
 from scipy.stats import spearmanr
 
 from config.settings import (
-    CATEGORICAL_COLUMNS, EXPLAIN_MAX_EVALS, FEATURE_COLUMNS, NUMERIC_COLUMNS, RANDOM_STATE
+    ARTIFACTS_DIR, CATEGORICAL_COLUMNS, EXPLAIN_BACKGROUND_SIZE, EXPLAIN_MAX_EVALS,
+    FEATURE_COLUMNS, HOLDOUT_FILE, NUMERIC_COLUMNS, RANDOM_STATE
 )
+from src.data.loader import load_data
+from src.explainability.sampling import sample_rows
+
+
+def reference_rows():
+    """
+    Fixed SHAP reference rows: a seeded sample of the training holdout, so
+    explanations don't depend on the size of the data being explained.
+    """
+    holdout = load_data(ARTIFACTS_DIR / HOLDOUT_FILE)[FEATURE_COLUMNS]
+    return sample_rows(holdout, EXPLAIN_BACKGROUND_SIZE)
 
 
 def explain(pipeline, X, background):
