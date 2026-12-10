@@ -7,6 +7,7 @@ from config.settings import (
     CATEGORICAL_COLUMNS, EXPLAIN_MAX_EVALS, FEATURE_COLUMNS, NUMERIC_COLUMNS
 )
 
+
 def explain(pipeline, X, background):
     """
     SHAP values of P(>50K) for each row of X over the 14 original features,

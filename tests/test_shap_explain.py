@@ -5,6 +5,7 @@ import shap
 
 from config.settings import FEATURE_COLUMNS
 from src.data.loader import load_data
+from src.explainability.report import main
 from src.explainability.shap_explain import agreement, explain, mean_abs_shap
 from src.models import MODEL_FACTORIES, load_model
 
@@ -64,3 +65,47 @@ def test_shap_handles_categorical_column_that_is_entirely_missing(data):
     exp = explain(load_model("Logistic Regression"), X, X)
 
     assert np.isfinite(exp.values).all()
+
+
+def test_report_prints_shap_and_agreement(sample_csv, capsys):
+    assert main([str(sample_csv), "--models", "Logistic Regression"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Mean |SHAP| (average contribution to P(>50K))" in out
+    assert "SHAP vs permutation agreement (Spearman rank correlation)" in out
+
+
+def test_report_shows_agreement_as_na_without_permutation(data, tmp_path, capsys):
+    path = tmp_path / "one_class.csv"
+    data[data["income"] == 1].assign(income=">50K").to_csv(path, index=False)
+
+    assert main([str(path), "--models", "Logistic Regression"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Mean |SHAP|" in out
+    assert "n/a" in out
+
+
+def test_report_saves_plots(sample_csv, tmp_path):
+    args = [str(sample_csv), "--models", "Logistic Regression", "--out", str(tmp_path), "--row", "1"]
+    assert main(args) == 0
+
+    assert (tmp_path / "logistic_regression_beeswarm.png").exists()
+    assert (tmp_path / "logistic_regression_row1_waterfall.png").exists()
+
+
+@pytest.mark.parametrize("row", ["0", "100000"])
+def test_report_rejects_out_of_range_row(sample_csv, tmp_path, row, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main([str(sample_csv), "--models", "Logistic Regression", "--out", str(tmp_path), "--row", row])
+
+    assert exc.value.code == 2
+    assert "--row must be between 1 and" in capsys.readouterr().err
+
+
+def test_report_requires_out_for_row(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main([str(sample_csv), "--models", "Logistic Regression", "--row", "1"])
+
+    assert exc.value.code == 2
+    assert "--row requires --out" in capsys.readouterr().err
