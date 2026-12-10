@@ -83,3 +83,18 @@ def test_report_rejects_invalid_csv(tmp_path, capsys):
 
     assert main([str(bad)]) == 1
     assert "Invalid CSV" in capsys.readouterr().err
+
+
+def test_report_rejects_missing_file(tmp_path, capsys):
+    assert main([str(tmp_path / "missing.csv")]) == 1
+    assert "Cannot read CSV" in capsys.readouterr().err
+
+
+def test_report_does_not_hide_unrelated_errors(sample_csv, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("incompatible model")
+
+    monkeypatch.setattr("src.explainability.report.permutation_importances", broken)
+
+    with pytest.raises(ValueError, match="incompatible model"):
+        main([str(sample_csv), "--models", "Logistic Regression"])

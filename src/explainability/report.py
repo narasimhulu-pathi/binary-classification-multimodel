@@ -38,19 +38,22 @@ def main(argv=None):
     except DataValidationError as e:
         print(f"Invalid CSV: {e}", file=sys.stderr)
         return 1
+    except OSError as e:
+        print(f"Cannot read CSV: {e}", file=sys.stderr)
+        return 1
 
     sample = sample_rows(data, PERMUTATION_SAMPLE_SIZE)
     X, y = sample[FEATURE_COLUMNS], sample[TARGET_COLUMN]
 
     print("Permutation importance (drop in ROC AUC when the feature is shuffled)")
-    try:
+    if y.nunique() < 2:
+        print("Skipped: permutation importance needs both income classes in the labels")
+    else:
         results = {
             name: permutation_importances(load_model(name), X, y)["importance_mean"]
             for name in args.models
         }
         print(tabulate(importance_table(results), headers="keys", floatfmt=".4f"))
-    except ValueError as e:
-        print(e)
 
     print("\nNote: sex and race are model inputs; fairness is evaluated separately (P3.2).")
     return 0
