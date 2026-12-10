@@ -117,9 +117,17 @@ pytest -q                      # run the test suite
 ```bash
 python -m src.explainability.report                          # all models on artifacts/holdout_test.csv
 python -m src.explainability.report my_test.csv --models "Logistic Regression" XGBoost
+python -m src.explainability.report --out reports --row 1   # also save SHAP plots as PNGs
 ```
 
-Prints the **permutation importance** of each of the 14 original features for every selected model: the drop in ROC AUC when that feature's values are shuffled, averaged over 5 shuffles on a seeded sample of up to 2,000 rows. A larger drop means the model relies on the feature more; values near zero (or slightly negative) mean it barely uses it. The pipelines are scored on raw rows, so one-hot encoded categories are measured as a single feature. ROC AUC needs both income classes, so permutation importance is skipped if the CSV contains only one. Running all six models on the holdout takes about a minute, mostly K-Nearest Neighbors.
+Prints the **permutation importance** of each of the 14 original features for every selected model: the drop in ROC AUC when that feature's values are shuffled, averaged over 5 shuffles on a seeded sample of up to 2,000 rows. A larger drop means the model relies on the feature more; values near zero (or slightly negative) mean it barely uses it. The pipelines are scored on raw rows, so one-hot encoded categories are measured as a single feature. ROC AUC needs both income classes, so permutation importance is skipped if the CSV contains only one. 
+It then prints the **SHAP** explanation of each model: the mean absolute SHAP value per feature, i.e. how much that feature moves the predicted probability of >50K on average, over a seeded sample of 50 rows. Every model is explained the same way – SHAP's model-agnostic `PermutationExplainer` applied to the pipeline's `predict_proba` on the original 14 features, with 20 reference rows and 100 model evaluations per row (`EXPLAIN_*` in `config/settings.py`; larger values are slower, mostly for K-Nearest Neighbors) – so the values are in the same units and can be compared across models. For each row, the SHAP values add up to the model's predicted probability minus its average prediction over the reference rows. Sampling and the explainer are seeded, so re-running gives the same numbers. The reference rows come from the CSV being explained; for a very small file the report notes that values are relative to only those few rows (a feature with the same value in all of them shows 0).
+
+Permutation importance and SHAP measure different things (score drop vs. contribution to the probability), so the report shows how well their **rankings agree** for each model (Spearman rank correlation; 1 = same order, `n/a` when permutation importance was skipped).
+
+With `--out DIR`, the report saves a SHAP **beeswarm** plot per model (one dot per explained row: position = effect on P(>50K), colour = feature value; categorical features are grey because they have no numeric value), and with `--row N` also a **waterfall** plot explaining data row N of the CSV (1-based) for each model.
+
+Running all six models on the holdout takes about two minutes, mostly K-Nearest Neighbors.
 
 `sex` and `race` are model inputs, so their influence appears here; fairness is evaluated separately (P3.2).
 

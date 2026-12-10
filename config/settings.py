@@ -36,3 +36,8 @@ RANDOM_STATE = 42
 # Explainability: rows sampled from the uploaded data and shuffles per feature
 PERMUTATION_SAMPLE_SIZE = 2000
 PERMUTATION_REPEATS = 5
+# SHAP: explained rows, reference rows and model evaluations per explained row
+# (cost grows with background x max_evals; tuned so KNN stays near 30 s)
+EXPLAIN_SAMPLE_SIZE = 50
+EXPLAIN_BACKGROUND_SIZE = 20
+EXPLAIN_MAX_EVALS = 100
