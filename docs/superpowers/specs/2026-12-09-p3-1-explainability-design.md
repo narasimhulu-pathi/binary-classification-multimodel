@@ -1,180 +1,179 @@
 # P3.1 – Model Explainability (design)
 
-Date: 2026-12-09
+Date: 2026-12-09 (revised same day: uniform model-agnostic method, three PRs)
 Milestone: P3 – Monitoring, Explainability & Fairness (P3.1 of 4)
 
 ## Intent
 
-A personal learning milestone, shipped gradually. P3.1 adds SHAP-based
-explanations of the six pre-trained models to the Streamlit app, so the user
-learns how the standard explainers work (tree, linear, model-agnostic) and why
-they differ, while the v1.0 comparison app keeps working unchanged.
+A personal learning milestone, shipped gradually. P3.1 adds explanations of the
+six pre-trained models while the v1.0 comparison app keeps working unchanged.
+For each trained model it answers three questions:
 
-P3 is split into four steps shipped one at a time: P3.1 explainability,
-P3.2 fairness, P3.3 monitoring. P3.4 (dashboard) is folded into each step:
-every step ships with its own app section rather than one dashboard at the end
-(my call, user can override).
-The tab bar introduced here is the extension point: P3.2 adds a "Fairness" tab
-and P3.3 a "Monitoring" tab, each self-contained with its own button and no
+1. **Global:** which input features influence predictions most across the test
+   population?
+2. **Local:** why did the model predict a particular income class for one
+   individual?
+3. **Comparative:** do different models rely on different features?
+
+SHAP is the primary method; permutation importance is an independent,
+model-agnostic cross-check.
+
+P3 is split into steps shipped one at a time: P3.1 explainability, P3.2
+fairness, P3.3 monitoring. P3.4 (dashboard) is folded into each step: every
+step ships with its own app section rather than one dashboard at the end.
+The tab bar introduced in P3.1c is the extension point: P3.2 adds a "Fairness"
+tab and P3.3 a "Monitoring" tab, each self-contained with its own button and no
 changes to the other tabs. (Confirmed with the user.)
+
+## Delivery: three small PRs
+
+| PR | Scope | Deliverable |
+|---|---|---|
+| P3.1a | Global explainability | Permutation importance for all six models over the 14 original features, plus a CLI report |
+| P3.1b | SHAP explanations | SHAP PermutationExplainer: global summary and individual prediction explanations, plus SHAP–permutation agreement; CLI report extended with plots |
+| P3.1c | Streamlit integration | "Explainability" tab with model selection |
+
+P3.1a and P3.1b do not touch `app.py`, so the deployed app is unchanged until
+P3.1c.
 
 ## Goals
 
-1. Global feature importance per model (mean |SHAP| per original feature).
-2. SHAP summary (beeswarm) plot per model.
-3. Individual prediction explanation (waterfall) for a row the user picks.
-4. Cross-model comparison of which features matter most.
+1. Permutation importance per model (drop in ROC AUC when a feature is
+   shuffled), over the 14 original features.
+2. SHAP global importance (mean |SHAP|) and summary (beeswarm) plot per model.
+3. SHAP individual prediction explanation (waterfall) for a chosen row.
+4. Cross-model comparison of feature reliance, and per-model agreement between
+   SHAP and permutation importance rankings.
 
 ## Non-goals
 
 - Fairness metrics (P3.2) and drift / monitoring (P3.3).
-- Retraining, changing model hyperparameters, or changing saved artifacts or
+- Retraining, changing hyperparameters, or changing saved artifacts or
   `src/training/train.py`.
-- Other explanation methods (LIME, partial dependence, permutation importance).
+- Model-specific explainers (TreeExplainer, LinearExplainer) – possible later
+  optimisation for the tree models, not in P3.1.
+- LIME, partial dependence plots.
 
 ## Anti-goals (failure even if it "works")
 
 - The existing comparison flow becomes slower, changes behaviour, or breaks.
-  Nothing SHAP-related runs unless the user clicks the explain button.
-- Comparing raw SHAP values across models as if they shared units (see
-  "Units" below).
-- Explanations in one-hot column space (`cat__occupation_Sales`, …) that are
-  unreadable; everything shown is in terms of the 14 original features.
+  Nothing explainability-related runs unless the user clicks its button.
+- Explanations in one-hot column space; everything is over the 14
+  `FEATURE_COLUMNS`.
+- Presenting permutation importance and SHAP values as the same quantity –
+  they measure different things (score drop vs. contribution to P(>50K)).
 
 ## Constraints
 
-- Inference only: explanations use the saved pipelines in `artifacts/` and the
-  uploaded labelled CSV; the app never retrains.
-- Deployed on Streamlit Community Cloud (limited CPU/RAM); must stay responsive.
-- Pipelines are `Pipeline([("prep", ColumnTransformer), ("clf", model)])`.
-  The preprocessor one-hot encodes 8 categorical columns (sparse output except
-  for Naive Bayes, which uses `dense=True`).
-- `sex` and `race` are model inputs, so their influence will be visible; the UI
-  states this neutrally and points to P3.2 for fairness analysis.
-- Pinned dependency style: `~=` in `requirements.txt`. New dependency:
-  `shap~=0.54` (latest on PyPI; compatibility with numpy 2.4 / scikit-learn
-  1.8 / xgboost 3.1 must be verified when installing – pick the newest
-  compatible minor if 0.54 is not).
-- Tests run on CI (`pytest -q`, Python 3.12); new tests must keep CI time
-  reasonable.
+- Inference only: saved pipelines in `artifacts/` plus labelled data (the
+  uploaded CSV in the app; a CSV path in the CLI). Never retrains.
+- Deployed on Streamlit Community Cloud (limited CPU/RAM).
+- Pipelines are `Pipeline([("prep", ColumnTransformer), ("clf", model)])` and
+  accept a raw DataFrame with `FEATURE_COLUMNS`; both methods use that
+  interface, so the six models are treated identically.
+- `sex` and `race` are model inputs, so their influence will be visible; the
+  UI/report states this neutrally and points to P3.2.
+- Dependencies pinned with `~=`. New: `shap~=0.54.1` (dry-run install in the
+  venv adds only shap, slicer, cloudpickle, tqdm; numpy 2.4.1, scikit-learn
+  1.8.0, xgboost 3.1.3 unchanged). Added in P3.1b.
+- CI runs `pytest -q` on Python 3.12; tests use small samples.
 
 ## Approaches considered
 
 | | Approach | Trade-off |
 |---|---|---|
-| **A (picked)** | SHAP computed live in the app on the uploaded CSV, per-model-appropriate explainer, behind a separate button | Explains whatever data is uploaded, supports per-row explanations, teaches the explainer families. Slow for KNN/NB → sampling + caching. |
-| B | SHAP precomputed offline at training time, saved to `artifacts/` | Fast and deterministic, but only explains the holdout, per-row explanations limited to saved rows, more artifacts to keep in sync. |
-| C | Permutation importance + partial dependence only, no SHAP | No new dependency, uniform across models, but no per-row explanations and none of the SHAP plots the roadmap asks for. |
+| A1 (first pick, superseded) | Per-model explainers: TreeExplainer / LinearExplainer / Kernel for KNN, NB; one-hot SHAP summed back to features | Fast for tree models; mixed output units (probability vs log-odds) make comparisons awkward; more code paths |
+| **A2 (picked)** | One model-agnostic method for all six: SHAP PermutationExplainer on `predict_proba`, permutation importance as cross-check; TreeExplainer maybe later | Identical treatment and units for every model, no one-hot aggregation, simpler code; slower (sampling + caching needed) |
+| B | Precompute offline at training time | Fast, but only explains the holdout and adds artifacts to keep in sync |
+| C | Permutation importance only | No per-row explanations |
 
-The user picked **A**.
+The user chose **A2**: live in the app (kept from A1), uniform model-agnostic
+methods.
 
 ## Design
 
-### Explainer per model
+### Permutation importance (P3.1a)
 
-| Model | Explainer | Space explained | Output units |
-|---|---|---|---|
-| Decision Tree | `shap.TreeExplainer` | transformed (one-hot) | probability of >50K |
-| Random Forest | `shap.TreeExplainer` | transformed | probability of >50K |
-| XGBoost | `shap.TreeExplainer` | transformed | log-odds of >50K |
-| Logistic Regression | `shap.LinearExplainer` (background = transformed sample) | transformed | log-odds of >50K |
-| K-Nearest Neighbors | model-agnostic (`shap.KernelExplainer` or `PermutationExplainer`) on `pipeline.predict_proba(raw)[:, 1]` | raw 14 features | probability of >50K |
-| Naive Bayes (Gaussian) | same as KNN | raw 14 features | probability of >50K |
+- `sklearn.inspection.permutation_importance(pipeline, X, y, scoring="roc_auc",
+  n_repeats=5, random_state=RANDOM_STATE)` on raw `X[FEATURE_COLUMNS]`;
+  importances are per original feature by construction.
+- Run on a seeded sample of up to `PERMUTATION_SAMPLE_SIZE` rows (start 2000).
+- Result: mean and std of the AUC drop per feature.
+- ROC AUC needs both classes; on single-class data permutation importance is
+  skipped with a clear message (SHAP in P3.1b still works). (My call: AUC is
+  threshold-independent and matches the comparison table.)
 
-- Tree/linear explainers run on `pipeline["prep"].transform(X)` (densified if
-  needed by SHAP) with names from `get_feature_names_out()`, and their values
-  are then **aggregated back to the 14 original features by summing** the
-  columns that belong to each feature (SHAP values are additive, so the sum is
-  exact). The mapping is derived from the ColumnTransformer
-  (`num__age`, `cat__occupation_Sales` → `occupation`, …), not by string
-  guessing on arbitrary prefixes.
-- Model-agnostic explainers wrap the full pipeline so they work directly on
-  the 14 raw features (a wrapper rebuilds a DataFrame with `FEATURE_COLUMNS`
-  before calling `predict_proba`). No aggregation needed. Background: a small
-  seeded sample of the uploaded rows (~50). These are labelled
-  "approximate" in the UI.
-- The units differ per model; each model's plots state their units on the
-  axis/caption.
+### SHAP (P3.1b)
 
-### Sampling and performance
+- `shap.PermutationExplainer` on
+  `f(rows) = pipeline.predict_proba(to_frame(rows))[:, 1]`, where `to_frame`
+  rebuilds a DataFrame with `FEATURE_COLUMNS` and restores numeric dtypes.
+- Masker: independent masker over a seeded background sample of
+  `EXPLAIN_BACKGROUND_SIZE` rows (start 50). If shap's masker cannot handle
+  string (object) columns, categoricals are ordinal-encoded for masking and
+  decoded inside `f`.
+- Output units for every model: **probability of >50K**. Base value + sum of
+  SHAP values ≈ the model's P(>50K) for that row.
+- Explain a seeded sample of up to `EXPLAIN_SAMPLE_SIZE` rows (start 100) for
+  the global view; a single chosen row is explained on demand for the local
+  view.
+- Because units are shared, mean |SHAP| is directly comparable across models.
+- Agreement: Spearman rank correlation between a model's mean |SHAP| and its
+  permutation importance over the 14 features, shown per model.
 
-- Explanations run on a seeded (`RANDOM_STATE`) random sample of the uploaded
-  rows: up to ~500 rows for tree/linear models, ~100 for model-agnostic ones.
-  Sizes live as constants in `config/settings.py`.
-- Results are cached with `st.cache_data`, keyed on model name, artifact
-  mtime (same pattern as `trained_model`) and the sampled data.
-- If the upload has fewer rows than the cap, all rows are used.
+### CLI report (P3.1a, extended in P3.1b)
 
-### Cross-model comparison
+`python -m src.explainability.report [CSV] [--models NAME ...] [--out DIR]`
+(default CSV `artifacts/holdout_test.csv`, all models). Prints tables with
+`tabulate` (already a dependency): permutation importance per model (P3.1a),
+mean |SHAP| per model and SHAP–permutation agreement (P3.1b). In P3.1b, with
+`--out`, saves beeswarm PNGs per model (and a waterfall for `--row N`).
+Gives each PR a visible result before the app changes. (My call; `reports/`
+added to `.gitignore`.)
 
-Because units differ, the comparison uses each model's **normalised
-importance**: mean |SHAP| per feature divided by that model's total, i.e. the
-share of attribution (sums to 1 per model). Shown as a feature × model table
-(and/or grouped bar chart) plus each model's top-5 rank. A caption explains
-why raw values are not compared.
+### Streamlit tab (P3.1c)
 
-### Individual explanation
-
-The user picks a row (by its position in the uploaded file) and a model; the
-app shows a SHAP waterfall over the 14 features with the row's raw values,
-the base value, the model's prediction for that row, and the actual label. The
-single row is explained on demand (not required to be in the sample); the
-model-agnostic explainers reuse the cached background.
+- Page split into `st.tabs(["Model comparison", "Explainability"])` once a CSV
+  is loaded; existing comparison code moves into the first tab unchanged.
+- Explainability tab uses the models selected in the sidebar, and its own
+  **Explain selected models** button. Per model (expander): permutation
+  importance bar chart, SHAP bar and beeswarm. Then cross-model comparison
+  (mean |SHAP| table features × models, permutation importance table, and
+  agreement per model). Then "Explain a single prediction": model select and
+  row picker (1…N, matching the uploaded file) → waterfall with predicted
+  P(>50K) and actual label.
+- Results cached with `st.cache_data` keyed on model name, artifact mtime and
+  the sampled data.
+- Known, accepted limitation: buttons are true for one rerun only, so the
+  explain button clears comparison results and vice versa, as any rerun does
+  today.
 
 ### Code layout
 
-- `src/explainability/__init__.py`, `src/explainability/shap_explain.py`:
-  pure functions, no Streamlit. Roughly:
-  - `explain(name, pipeline, X_sample, background)` → a `shap.Explanation`
-    over the 14 original features (values, base values, raw feature data,
-    output units).
-  - `aggregate_to_original(values, transformed_names)` → per-original-feature
-    values.
-  - `global_importance(explanation)` and `normalised_importance(...)` →
-    pandas objects for tables/charts.
-  - The explainer choice is keyed on the fitted estimator type
-    (`pipeline["clf"]`), not on the display name.
-- `app.py`: new **Explainability** section. To keep the v1.0 flow untouched,
-  the page is split into two `st.tabs`: "Model comparison" (existing code,
-  unchanged apart from indentation) and "Explainability". The Explainability
-  tab is available once a CSV is loaded, uses the models selected in the
-  sidebar, and has its own **Explain selected models** button. It renders:
-  global importance bar chart and beeswarm per model (in expanders), the
-  cross-model comparison, and the single-row waterfall picker.
-- `requirements.txt`: add `shap`. README: document the new section.
-
-### Known limitation (accepted)
-
-Streamlit buttons only return `True` for one rerun, so clicking the explain
-button clears the comparison results (and vice versa), the same way any
-rerun does today. Persisting results in `st.session_state` would change the
-existing flow and is left for later.
+- `src/explainability/__init__.py`
+- `src/explainability/permutation.py` (P3.1a)
+- `src/explainability/shap_explain.py` (P3.1b)
+- `src/explainability/report.py` – CLI (P3.1a, extended in P3.1b)
+- Settings constants in `config/settings.py`.
+- `app.py` changes only in P3.1c. README updated in each PR.
 
 ### Testing
 
-- Unit tests (`tests/test_explainability.py`) using the existing
-  `sample_csv` fixture and the saved artifacts:
-  - every model returns an explanation over exactly the 14 original features;
-  - **additivity**: base value + sum of SHAP values ≈ the model's output for
-    each row in its units (exact for tree/linear, loose tolerance for
-    model-agnostic);
-  - aggregation maps every transformed column to exactly one original feature;
-  - normalised importances sum to 1 per model.
-  - Keep model-agnostic tests on a tiny sample (e.g. 5 rows, 10 background)
-    so CI stays fast.
-- App test (`tests/test_app.py`): after upload, the Explainability tab's
-  button runs without exception and renders the expected headings; existing
-  comparison tests continue to pass unchanged.
+- P3.1a: importances cover exactly the 14 features for every model; seeded
+  runs are reproducible; single-class data raises a clear error; the CLI runs
+  on a small sample.
+- P3.1b: SHAP values shape (n, 14) for every model; additivity (base + sum ≈
+  P(>50K), loose tolerance); robust to tiny uploads, unseen categories,
+  missing values; agreement in [-1, 1].
+- P3.1c: tabs render; explain runs without exception; single-class upload
+  works (SHAP shown, permutation skipped with message); row picker bounded;
+  all existing app tests pass unchanged.
 
 ## Left to the builder
 
-- Exact sample sizes / background sizes within the ranges above, tuned so
-  KNN/NB stay under ~30 s on the holdout locally. Random Forest (200 unpruned
-  trees) may also be slow under exact TreeExplainer; lower its sample cap if so.
-- Beeswarm colouring: categorical features have no numeric value to colour by,
-  so they appear grey; acceptable, mention in a caption (my call).
-- KernelExplainer vs PermutationExplainer for KNN/NB (whichever is faster and
-  more stable with the pinned shap version).
-- Chart styling (matplotlib via `shap.plots.*` vs st native charts for the bar
-  and comparison views).
-- How the row picker is presented (number input vs selectbox).
+- Final sample sizes, tuned so explaining all six models on the holdout stays
+  under ~30 s per model locally (KNN and Random Forest are the slow ones).
+- `max_evals` for PermutationExplainer (default is fine unless too slow).
+- Chart styling, row picker widget details.
+- Beeswarm: categorical features show grey (no numeric value to colour by);
+  mention in a caption.
