@@ -67,6 +67,13 @@ def main(argv=None):
     if args.row is not None and not 1 <= args.row <= len(data):
         parser.error(f"--row must be between 1 and {len(data)}")
 
+    if args.out:
+        try:
+            args.out.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            print(f"Cannot write plots: {e}", file=sys.stderr)
+            return 1
+
     models = {name: load_model(name) for name in args.models}
 
     # Permutation importance
@@ -92,6 +99,11 @@ def main(argv=None):
     shap_importance = {name: mean_abs_shap(exp) for name, exp in explanations.items()}
 
     print(f"\nMean |SHAP| (average contribution to P(>50K)) over {len(explained)} rows")
+    if len(background) < EXPLAIN_BACKGROUND_SIZE:
+        print(
+            f"Note: this file has only {len(background)} reference rows, so SHAP values are "
+            "relative to those rows; a feature with the same value in all of them shows 0."
+        )
     print(tabulate(importance_table(shap_importance), headers="keys", floatfmt=".4f"))
 
     print("\nSHAP vs permutation agreement (Spearman rank correlation)")
@@ -102,7 +114,6 @@ def main(argv=None):
     print(tabulate(rows, headers=["Model", "Spearman"]))
 
     if args.out:
-        args.out.mkdir(parents=True, exist_ok=True)
         for name, exp in explanations.items():
             stem = Path(model_filename(name)).stem
             shap.plots.beeswarm(exp, max_display=len(FEATURE_COLUMNS), show=False)

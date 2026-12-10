@@ -4,7 +4,7 @@ import shap
 from scipy.stats import spearmanr
 
 from config.settings import (
-    CATEGORICAL_COLUMNS, EXPLAIN_MAX_EVALS, FEATURE_COLUMNS, NUMERIC_COLUMNS
+    CATEGORICAL_COLUMNS, EXPLAIN_MAX_EVALS, FEATURE_COLUMNS, NUMERIC_COLUMNS, RANDOM_STATE
 )
 
 
@@ -39,7 +39,9 @@ def explain(pipeline, X, background):
         df[NUMERIC_COLUMNS] = df[NUMERIC_COLUMNS].astype(float)
         return pipeline.predict_proba(df)[:, 1]
 
-    explainer = shap.PermutationExplainer(predict, shap.maskers.Independent(encode(background)))
+    explainer = shap.PermutationExplainer(
+        predict, shap.maskers.Independent(encode(background)), seed=RANDOM_STATE
+    )
     result = explainer(encode(X), max_evals=EXPLAIN_MAX_EVALS, silent=True)
 
     return shap.Explanation(

@@ -109,3 +109,28 @@ def test_report_requires_out_for_row(sample_csv, capsys):
 
     assert exc.value.code == 2
     assert "--row requires --out" in capsys.readouterr().err
+
+
+def test_shap_is_reproducible(data):
+    pipeline = load_model("XGBoost")
+    X, background = data[FEATURE_COLUMNS].iloc[:10], data[FEATURE_COLUMNS].iloc[10:30]
+
+    np.testing.assert_array_equal(
+        explain(pipeline, X, background).values, explain(pipeline, X, background).values
+    )
+
+
+def test_report_warns_when_few_reference_rows(data, tmp_path, capsys):
+    path = tmp_path / "tiny.csv"
+    data.iloc[:3].assign(income=data["income"].iloc[:3].map({0: "<=50K", 1: ">50K"})).to_csv(path, index=False)
+
+    assert main([str(path), "--models", "Logistic Regression"]) == 0
+    assert "only 3 reference rows" in capsys.readouterr().out
+
+
+def test_report_rejects_unwritable_out(sample_csv, tmp_path, capsys):
+    not_a_dir = tmp_path / "file.txt"
+    not_a_dir.write_text("x")
+
+    assert main([str(sample_csv), "--models", "Logistic Regression", "--out", str(not_a_dir)]) == 1
+    assert "Cannot write plots" in capsys.readouterr().err
