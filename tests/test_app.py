@@ -260,3 +260,56 @@ def test_single_row_explanation(monkeypatch, holdout_bytes):
     at = click(at.run(), EXPLAIN_ROW_BUTTON)
 
     assert any("Row 3" in m.value and "P(>50K)" in m.value for m in at.markdown)
+
+
+def comparison_shown(at):
+    return any("Model comparison completed" in s.value for s in at.success)
+
+
+def test_comparison_survives_explaining(monkeypatch, holdout_bytes):
+    at = select_only(run_app(monkeypatch, upload=holdout_bytes), ["Logistic Regression"])
+    at = click(at, RUN_BUTTON)
+    at = click(at, EXPLAIN_BUTTON)
+
+    assert comparison_shown(at)
+    assert {"Feature importance by model", "Cross-model comparison"} <= {s.value for s in at.subheader}
+
+
+def test_global_explanation_survives_row_explanation(monkeypatch, holdout_bytes):
+    at = select_only(run_app(monkeypatch, upload=holdout_bytes), ["Logistic Regression"])
+    at = click(at, EXPLAIN_BUTTON)
+    at = click(at, EXPLAIN_ROW_BUTTON)
+
+    assert len(at.expander) == 1
+    assert any("Row 1" in m.value for m in at.markdown)
+
+
+def test_row_explanation_follows_picker_after_first_click(monkeypatch, holdout_bytes):
+    at = select_only(run_app(monkeypatch, upload=holdout_bytes), ["Logistic Regression"])
+    at = click(at, EXPLAIN_ROW_BUTTON)
+    at.number_input(key="explain_row").set_value(7).run()
+
+    assert not at.exception
+    assert any("Row 7" in m.value for m in at.markdown)
+
+
+def test_changing_selected_models_clears_results(monkeypatch, holdout_bytes):
+    at = select_only(run_app(monkeypatch, upload=holdout_bytes), ["Logistic Regression"])
+    at = click(at, RUN_BUTTON)
+    at = select_only(at, ["Logistic Regression", "XGBoost"])
+
+    assert not comparison_shown(at)
+
+
+def test_new_upload_clears_results(monkeypatch, holdout_bytes):
+    upload = {"bytes": holdout_bytes}
+    monkeypatch.setattr(
+        DeltaGenerator, "file_uploader", lambda self, *args, **kwargs: io.BytesIO(upload["bytes"])
+    )
+    at = select_only(AppTest.from_file(APP_PATH, default_timeout=60).run(), ["Logistic Regression"])
+    at = click(at, RUN_BUTTON)
+
+    upload["bytes"] = single_class_upload(holdout_bytes)
+    at.run()
+
+    assert not comparison_shown(at)

@@ -153,9 +153,12 @@ added to `.gitignore`.)
   P(>50K) and actual label.
 - Results cached with `st.cache_data` keyed on model name, artifact mtime and
   the sampled data.
-- Known, accepted limitation: buttons are true for one rerun only, so the
-  explain button clears comparison results and vice versa, as any rerun does
-  today.
+- ~~Known, accepted limitation: buttons are true for one rerun only, so the
+  explain button clears comparison results and vice versa.~~ Fixed after
+  P3.1c at the user's request: each button records the request in
+  `st.session_state` and its section keeps rendering (from cache) until the
+  uploaded data or model selection changes. After the first "Explain this
+  row" click the waterfall follows the row/model pickers.
 
 ### Code layout
 
