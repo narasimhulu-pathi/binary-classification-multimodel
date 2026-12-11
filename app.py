@@ -53,7 +53,12 @@ def trained_model(name):
     return get_trained_model(name, model_mtime(name))
 
 
-# Explanations are cached per model artifact and data, so re-opening them is instant
+# Evaluations and explanations are cached per model artifact and data, so showing them again is instant
+
+
+@st.cache_data(show_spinner=False)
+def get_evaluation(name, modified_time, X, y):
+    return evaluate_model(name, trained_model(name), X, y)
 
 
 @st.cache_data(show_spinner=False)
@@ -166,10 +171,27 @@ if test_df is None:
     st.info("👈 Upload a labelled test CSV, select models in the sidebar, then run the comparison")
     st.stop()
 
+# Buttons are only true for one rerun, so each section remembers that it was
+# requested and keeps rendering (from cache) until the data or models change
+RESULT_FLAGS = ("show_comparison", "show_explanations", "show_row_explanation")
+
+inputs = (int(pd.util.hash_pandas_object(test_df).sum()), tuple(selected_models))
+if st.session_state.get("results_for") != inputs:
+    st.session_state.results_for = inputs
+    for flag in RESULT_FLAGS:
+        st.session_state[flag] = False
+
+
+def request(flag):
+    st.session_state[flag] = True
+
+
 tab_compare, tab_explain = st.tabs(["Model comparison", "Explainability"])
 
 with tab_compare:
-    if st.button("Run Selected Models for Comparison"):
+    st.button("Run Selected Models for Comparison", on_click=request, args=("show_comparison",))
+
+    if st.session_state.show_comparison:
 
         with st.spinner("Evaluating trained models..."):
 
@@ -180,9 +202,7 @@ with tab_compare:
             model_outputs = {}
 
             for name in selected_models:
-                output = evaluate_model(
-                    name, trained_model(name), X_test, y_test
-                )
+                output = get_evaluation(name, model_mtime(name), X_test, y_test)
 
                 model_outputs[name] = output
 
@@ -307,7 +327,9 @@ with tab_explain:
         "fairness is evaluated separately (P3.2)."
     )
 
-    if st.button("Explain selected models"):
+    st.button("Explain selected models", on_click=request, args=("show_explanations",))
+
+    if st.session_state.show_explanations:
         permutation_sample = sample_rows(test_df, PERMUTATION_SAMPLE_SIZE)
         X_perm = permutation_sample[FEATURE_COLUMNS]
         y_perm = permutation_sample[TARGET_COLUMN]
@@ -386,7 +408,9 @@ with tab_explain:
         "Row in uploaded file", min_value=1, max_value=len(test_df), value=1, step=1, key="explain_row"
     )
 
-    if st.button("Explain this row"):
+    st.button("Explain this row", on_click=request, args=("show_row_explanation",))
+
+    if st.session_state.show_row_explanation:
         row_data = test_df.iloc[[row - 1]]
         X_row = row_data[FEATURE_COLUMNS]
 
